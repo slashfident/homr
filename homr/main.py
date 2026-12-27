@@ -37,6 +37,7 @@ from homr.noise_filtering import filter_predictions
 from homr.note_detection import add_notes_to_staffs, combine_noteheads_with_stems
 from homr.onnx_providers import coreml_available, cuda_available, rocm_available
 from homr.pdf_utils import render_pdf_to_image
+from homr.performance import add_marks
 from homr.point_mapping import PointMapping, chain, undo_crop, undo_resize
 from homr.relieur import process_concat
 from homr.resize import resize_image
@@ -52,7 +53,12 @@ from homr.staff_detection import (
 from homr.staff_parsing import parse_staffs
 from homr.staff_position_save_load import load_staff_positions, save_staff_positions
 from homr.system_repair import repair_systems
-from homr.title_detection import detect_title, download_ocr_weights
+from homr.title_detection import (
+    detect_title,
+    download_ocr_weights,
+    get_cyrillic_reader,
+    get_reader,
+)
 from homr.transformer.configs import Config, default_config
 from homr.transformer.vocabulary import EncodedSymbol
 from homr.type_definitions import NDArray
@@ -280,7 +286,13 @@ def write_page(
     xml_file = replace_extension(image_path, ".musicxml")
     eprint("Writing XML", staffs)
     xml = generate_xml(xml_generator_args, staffs, title, inherited_times, lower_staves)
-    ET.ElementTree(xml).write(xml_file, encoding="unicode", xml_declaration=True)
+    if xml_generator_args.performance_marks:
+        page = cv2.imread(image_path, cv2.IMREAD_GRAYSCALE)
+        if page is None:
+            raise ValueError("Failed to read " + image_path)
+        add_marks(xml, page, get_reader(), get_cyrillic_reader())
+    encoding = "utf-8" if xml_generator_args.performance_marks else "unicode"
+    ET.ElementTree(xml).write(xml_file, encoding=encoding, xml_declaration=True)
     eprint("Result was written to", xml_file)
     return xml_file
 
@@ -529,6 +541,11 @@ def main() -> None:
         "--cache", action="store_true", help="Read an existing cache file or create a new one"
     )
     parser.add_argument(
+        "--performance-marks",
+        action="store_true",
+        help="Recognize fingerings, expressive text, dynamics and hairpins",
+    )
+    parser.add_argument(
         "--output-large-page",
         action="store_true",
         help="Adds instructions to the musicxml so that it gets rendered on larger pages",
@@ -565,6 +582,11 @@ def main() -> None:
         + "pays off when processing many images. Has no effect with CUDA.",
     )
     parser.add_argument(
+        "--cyrillic-title",
+        action="store_true",
+        help="Use RapidOCR's Cyrillic model for the title",
+    )
+    parser.add_argument(
         "--no-title", action="store_true", help="Don't detect title for faster inference"
     )
 
@@ -586,8 +608,8 @@ def main() -> None:
 
     download_weights(segnet_use_gpu, transformer_use_gpu, coreml_encoder)
 
-    if not args.no_title:
-        download_ocr_weights()
+    if not args.no_title or args.performance_marks or args.cyrillic_title:
+        download_ocr_weights(cyrillic_title=args.cyrillic_title)
 
     if args.init:
         eprint("Init finished")
@@ -606,7 +628,7 @@ def main() -> None:
     )
 
     xml_generator_args = XmlGeneratorArguments(
-        args.output_large_page, args.output_metronome, args.output_tempo
+        args.output_large_page, args.output_metronome, args.output_tempo, args.performance_marks
     )
     if args.debug:
         eprint(f"Using Log Level {2} for OnnxRuntime")

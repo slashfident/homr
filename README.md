@@ -8,6 +8,18 @@ For a quick try, visit our online demo at [homr.site](https://homr.site) or [![O
 
 You might also want to check out [Andromr](https://github.com/aicelen/Andromr), an Android app for optical music recognition using homr.
 
+## Reading performance directions
+
+From this checkout, run `python -m homr.main --performance-marks score.pdf`
+to read piano fingerings, hairpins, expressive text, dynamics and pedal
+signs. Add `--cyrillic-title` for Cyrillic headings and bracketed translations.
+This downloads the RapidOCR Cyrillic model on first use. Both options are
+off by default. Recognition runs locally.
+
+Check the result against the page. The image coordinates used to attach
+marks to notes are approximate. Dense counterpoint, lyrics, footnotes,
+cross-system hairpins and closely spaced digits can cause errors.
+
 ## Prerequisites
 
 - Python 3.11 or 3.12

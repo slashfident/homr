@@ -3,7 +3,8 @@
 from concurrent.futures import Future, ThreadPoolExecutor
 
 import numpy as np
-from rapidocr import RapidOCR
+from rapidocr import LangRec, ModelType, OCRVersion, RapidOCR
+from rapidocr.ch_ppocr_rec.typings import TextRecOutput
 from rapidocr.utils.output import RapidOCROutput
 
 from homr.debug import Debug
@@ -12,6 +13,7 @@ from homr.simple_logging import eprint
 
 # Globals
 _reader: RapidOCR | None = None
+_cyrillic: RapidOCR | None = None
 _executor = ThreadPoolExecutor(max_workers=1)
 
 
@@ -82,7 +84,8 @@ def _detect_title_task(debug: Debug, top_staff: Staff) -> str:
 
     image = debug.original_image
     above_staff = image[: int(top_staff.min_y), :]
-    ocr_results = _reader(above_staff)
+    reader = _cyrillic if _cyrillic is not None else _reader
+    ocr_results = reader(above_staff)
     if (
         not isinstance(ocr_results, RapidOCROutput)
         or ocr_results.boxes is None
@@ -93,6 +96,8 @@ def _detect_title_task(debug: Debug, top_staff: Staff) -> str:
     texts = [
         TextBox(text, box) for box, text in zip(ocr_results.boxes, ocr_results.txts, strict=True)
     ]
+    if not texts:
+        return ""
     texts = _merge_texts(texts)
 
     largest = max(text.height for text in texts)
@@ -108,16 +113,54 @@ def _detect_title_task(debug: Debug, top_staff: Staff) -> str:
     if debug.debug:
         for text in ranked:
             text.print_score()
-    return ranked[0].text
+    title = ranked[0]
+    if _cyrillic is not None and title.left < page_center < title.right:
+        # Detection can split a centered heading at a wide word space and
+        # drop the second box. Reread the complete line without detection.
+        margin = max(0, int(min(title.left, image.shape[1] - title.right)))
+        line = above_staff[
+            max(0, int(title.top)) : int(title.bottom), margin : image.shape[1] - margin
+        ]
+        if line.size:
+            full = _cyrillic(line, use_det=False, use_cls=False)
+            if (
+                isinstance(full, TextRecOutput)
+                and full.txts
+                and full.scores
+                and full.scores[0] >= 0.9
+                and title.text in full.txts[0]
+            ):
+                return full.txts[0]
+    return title.text
 
 
-def download_ocr_weights() -> None:
+def download_ocr_weights(*, cyrillic_title: bool = False) -> None:
     """
     Pre-download and initialize OCR reader weights before detection runs.
     """
+    global _cyrillic  # noqa: PLW0603
+    get_reader()
+    if cyrillic_title and _cyrillic is None:
+        _cyrillic = RapidOCR(
+            params={
+                "Rec.lang_type": LangRec.CYRILLIC,
+                "Rec.ocr_version": OCRVersion.PPOCRV5,
+                "Rec.model_type": ModelType.MOBILE,
+            }
+        )
+    if not cyrillic_title:
+        _cyrillic = None
+
+
+def get_cyrillic_reader() -> RapidOCR | None:
+    return _cyrillic
+
+
+def get_reader() -> RapidOCR:
     global _reader  # noqa: PLW0603
-    assert _reader is None
-    _reader = RapidOCR()
+    if _reader is None:
+        _reader = RapidOCR()
+    return _reader
 
 
 def detect_title(debug: Debug, top_staff: Staff) -> Future[str]:
