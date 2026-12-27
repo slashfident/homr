@@ -120,6 +120,12 @@ def download_ocr_weights() -> None:
     _reader = RapidOCR()
 
 
+def get_reader() -> RapidOCR:
+    if _reader is None:
+        raise RuntimeError("Initialize OCR before reading performance marks")
+    return _reader
+
+
 def detect_title(debug: Debug, top_staff: Staff) -> Future[str]:
     """
     Runs the title detection in a separate thread and returns a Future.

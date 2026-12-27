@@ -8,6 +8,24 @@ For a quick try, visit our online demo at [homr.site](https://homr.site) or [![O
 
 You might also want to check out [Andromr](https://github.com/aicelen/Andromr), an Android app for optical music recognition using homr.
 
+## Performance marks (experimental)
+
+Run the installed fork with `homr --performance-marks score.pdf` or
+`homr --performance-marks scan.png`. The option also works with `--no-title`.
+
+This adds a local recognition pass before homr joins pages. It uses RapidOCR
+and the note positions on the original image to place piano fingerings,
+expressive text, rehearsal letters, trills and dynamics. It looks for hairpins,
+dashed extensions and paired pedal signs. The existing note, slur, articulation
+and ornament recognition still runs. No extra model service is required.
+
+Review the result against the page. The pass works best on straight scans of
+printed piano scores with space between systems. Lyrics and footnotes can be
+mistaken for directions, and closely spaced notes can receive each other's
+fingerings. Pedals, dashes and marks crossing system breaks are often missed.
+It does not separate ossia passages or correct pitches and rhythms.
+Omit the option for the original conversion.
+
 ## Prerequisites
 
 - Python 3.11 or 3.12
