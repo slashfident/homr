@@ -469,7 +469,8 @@ def add_marks(
         image = page[top:bottom]
         for left, right, y, kind in hairpins(image, unit):
             add_wedge(row, left, right, y + top, kind)
-        result = reader(image)
+        # Recognition-only calls on a glyph change the reader settings.
+        result = reader(image, use_det=True, use_cls=True)
         if (
             not isinstance(result, RapidOCROutput)
             or result.boxes is None

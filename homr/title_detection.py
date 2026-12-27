@@ -85,7 +85,7 @@ def _detect_title_task(debug: Debug, top_staff: Staff) -> str:
     image = debug.original_image
     above_staff = image[: int(top_staff.min_y), :]
     reader = _cyrillic if _cyrillic is not None else _reader
-    ocr_results = reader(above_staff)
+    ocr_results = reader(above_staff, use_det=True, use_cls=True)
     if (
         not isinstance(ocr_results, RapidOCROutput)
         or ocr_results.boxes is None

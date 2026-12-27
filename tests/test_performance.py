@@ -1,7 +1,11 @@
 import unittest
 import xml.etree.ElementTree as ET
+from unittest.mock import Mock, patch
 
-from homr.performance import add_pedals, add_wedge, attach, systems
+import numpy as np
+from rapidocr.utils.output import RapidOCROutput
+
+from homr.performance import add_marks, add_pedals, add_wedge, attach, systems
 
 
 class TestPerformance(unittest.TestCase):
@@ -14,6 +18,20 @@ class TestPerformance(unittest.TestCase):
             ET.SubElement(note, "staff").text = str(staff)
             note.append(ET.Comment(f" imgpos: {x}, {y} "))
         self.row = systems(self.part)[0]
+
+    def test_every_system_reenables_detection(self) -> None:
+        score = ET.Element("score-partwise")
+        score.append(self.part)
+        second = ET.SubElement(self.part, "measure")
+        ET.SubElement(second, "print", {"new-system": "yes"})
+        ET.SubElement(second, "note").append(ET.Comment(" imgpos: 40, 350 "))
+        reader = Mock(return_value=RapidOCROutput())
+        with patch("homr.performance.spacing", return_value=10):
+            add_marks(score, np.full((500, 300), 255, dtype=np.uint8), reader)
+        self.assertEqual(reader.call_count, 2)
+        for call in reader.call_args_list:
+            self.assertTrue(call.kwargs["use_det"])
+            self.assertTrue(call.kwargs["use_cls"])
 
     def test_digits_follow_staff_and_preserve_slurs(self) -> None:
         note = self.row[2].note
