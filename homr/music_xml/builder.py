@@ -39,6 +39,46 @@ def get_xml_voice(staff_num: int, rhythmic_layer: int) -> int:
     return (staff_num - 1) * 4 + rhythmic_layer + 1
 
 
+def align_overfull_measure(measure: m.Measure, expected: int) -> None:
+    """Recover simultaneous attacks delayed by a wrong voice label on a held note.
+
+    Only trust a continuous pulse present on one staff at *every* attack, filling
+    the meter exactly. Both staves must end on that barline without changing a
+    single duration. Voice allocation later separates newly overlapping notes.
+    """
+    end = measure.end()
+    if end <= expected:
+        return
+    columns: dict[int, list[m.Note]] = defaultdict(list)
+    for note in measure.notes():
+        if not note.duration or note.is_measure_rest:
+            return
+        columns[note.start].append(note)
+    starts: dict[int, int] = {}
+    pulse_staff = {1, 2}
+    ends: dict[int, int] = defaultdict(int)
+    cursor = 0
+    for start, notes in sorted(columns.items()):
+        step = min(note.duration or 0 for note in notes)
+        pulse_staff.intersection_update(n.staff for n in notes if n.duration == step)
+        if not pulse_staff or cursor > start:
+            return
+        starts[start] = cursor
+        for n in notes:
+            ends[n.staff] = max(ends[n.staff], cursor + (n.duration or 0))
+        cursor += step
+    if cursor != expected or ends != {1: expected, 2: expected}:
+        return
+    starts[end] = expected
+    if any(item.time not in starts for item in measure.items if not isinstance(item, m.Note)):
+        return
+    for item in measure.items:
+        if isinstance(item, m.Note):
+            item.start = starts[item.start]
+        else:
+            item.time = starts[item.time]
+
+
 def kind_of(group: SymbolChord) -> str:
     """The handler for a group, by its first symbol."""
     symbol = group.symbols[0]
@@ -176,6 +216,8 @@ class PartBuilder:
 
     def close_measure(self) -> None:
         self.mark_whole_measure_rests()
+        if self.part.has_two_staves and (self.time_signature_no or self.inherited_time):
+            align_overfull_measure(self.measure, self.divisions(self.nominator))
         self.part.measures.append(self.measure)
         # MusicXML writes a multi-measure rest as that many measures
         number = self.measure.number
