@@ -4,6 +4,7 @@ import os
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from fractions import Fraction
 
 from homr.music_xml.passes import convert_ties, rebalance_voices
 from homr.music_xml.tokens import SymbolChord, _split_mixed_chord
@@ -409,6 +410,63 @@ barline . . . . ."""
         rest = _notes(xml.findall("part/measure")[0])[0]
         self.assertEqual(rest.find("rest").get("measure"), "yes")  # type: ignore[union-attr]
         self.assertEqual(_duration(rest), divisions * 9 // 2)
+
+    def _starts(self, measure: str) -> tuple[Fraction, dict[str, list[tuple[str, Fraction]]]]:
+        """The length of the only measure and the starts of the notes per voice, in quarters."""
+        xml = generate_xml(XmlGeneratorArguments(), [read_token_lines(measure.splitlines())], "")
+        divisions = int(xml.findtext("part/measure/attributes/divisions", ""))
+        time = end = Fraction(0)
+        voices: dict[str, list[tuple[str, Fraction]]] = {}
+        for element in xml.findall("part/measure")[0]:
+            duration = Fraction(_duration(element), divisions)
+            if element.tag == "note":
+                voices.setdefault(_voice(element), []).append((_pitch(element), time))
+            time += -duration if element.tag == "backup" else duration
+            end = max(end, time)
+        return end, voices
+
+    # The rest and the C at its second and third chord belong to the time of the first C
+    OSSIA = """clef_G2 . . . . upper
+timeSignature{time} . . . . .
+note_4. C5 _ _ _ upper&note_8 F4 _ _ _ upper2
+note_16 D5 _ _ _ upper2&rest_16 _ _ _ _ upper
+note_16 C5 _ _ _ upper2&note_8. C5 _ _ _ upper
+note_16 B4 _ _ _ upper2
+note_16 A4 _ _ _ upper2
+note_4. B4 _ _ _ upper&note_4. G4 _ _ _ upper2
+barline . . . . ."""
+
+    def test_ossia_gets_its_own_voice_if_the_measure_is_too_long_otherwise(self) -> None:
+        length, voices = self._starts(self.OSSIA.format(time="3/4"))
+
+        self.assertEqual(length, 3)
+        half, quarter = Fraction(1, 2), Fraction(1, 4)
+        self.assertEqual(voices["1"], [("C", 0), ("B", 3 * half)])
+        self.assertEqual(
+            voices["2"],
+            [("F", 0), ("D", half), ("C", 3 * quarter), ("B", 1), ("A", 5 * quarter), ("G", 1.5)],
+        )
+        self.assertEqual(voices["3"], [("rest", half), ("C", 3 * quarter)])
+
+    def test_voices_wait_for_their_notes_if_that_fits_no_better(self) -> None:
+        # Without waiting the measure would last 3 quarters, that's no 2/4 either
+        length, _ = self._starts(self.OSSIA.format(time="2/4"))
+
+        self.assertEqual(length, 4)
+
+    def test_notes_start_together_where_a_chord_was_not_read(self) -> None:
+        # The second notes of the hands start together, but are in two groups
+        length, voices = self._starts("""clef_G2 . . . . upper&clef_F4 . . . . lower
+timeSignature3/8 . . . . .
+note_8 C5 _ _ _ upper&note_8 C3 _ _ _ lower
+note_8 D5 _ _ _ upper
+note_8 D3 _ _ _ lower
+note_8 E5 _ _ _ upper&note_8 E3 _ _ _ lower
+barline . . . . .""")
+
+        self.assertEqual(length, 1.5)
+        self.assertEqual(voices["1"], [("C", 0), ("D", 0.5), ("E", 1)])
+        self.assertEqual(voices["5"], [("C", 0), ("D", 0.5), ("E", 1)])
 
     def _rest_of_second_voice(self, time_signature: str, rest: str, note: str) -> tuple[bool, int]:
         """The rest is a measure rest, and its length in 64ths, next to three such notes."""

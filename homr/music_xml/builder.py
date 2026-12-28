@@ -11,6 +11,7 @@ from homr.music_xml.tokens import (
     SymbolChord,
     TimeSignature,
     division_and_measure_lengths,
+    fit_overfull_measures,
     group_into_chords,
     starts_with_time_signature,
     time_signature_length,
@@ -127,6 +128,7 @@ class PartBuilder:
         else:
             inherited_time = None
         self.inherited_time = inherited_time
+        fit_overfull_measures(self.groups, self.nominator, self.nominators)
         self.beats = 4 * constants.duration_of_quarter
         self.time_signature_no = 0
         self.volta_number = 1
@@ -345,20 +347,18 @@ class PartBuilder:
         rest in 9/16.
         """
         measure_length = self.divisions(self.nominator)
-        by_voice: dict[tuple[int, str | None], list[m.Note]] = defaultdict(list)
-        for note in self.measure.notes():
-            if not note.is_grace:
-                by_voice[(note.staff, note.position)].append(note)
-        for notes in by_voice.values():
-            rest = notes[0]
-            if len(notes) != 1 or not rest.is_rest or rest.time_modification is not None:
+        notes = [n for n in self.measure.notes() if not n.is_grace]
+        for rest in notes:
+            if not rest.is_rest or rest.time_modification is not None:
                 continue
-            alone_in_staff = not any(
-                staff == rest.staff and others is not notes
-                for (staff, _), others in by_voice.items()
-            )
-            fills_measure = rest.type == "whole" or (rest.duration or 0) > measure_length
-            if fills_measure and (rest.start == 0 or alone_in_staff):
+            in_staff = [n for n in notes if n.staff == rest.staff and n is not rest]
+            if in_staff and (
+                rest.start != 0
+                # A note which starts during the rest got the voice of the rest by mistake
+                or any(n.position == rest.position and n.start >= rest.end for n in in_staff)
+            ):
+                continue
+            if rest.type == "whole" or (rest.duration or 0) > measure_length:
                 rest.is_measure_rest = True
                 rest.type = "whole"
                 rest.dots = 0

@@ -32,7 +32,11 @@ def _rebalance_measure(measure: m.Measure) -> None:
         by_staff[event[0].staff].append(event)
     for staff, staff_events in by_staff.items():
         active: list[tuple[int, int]] = []  # end and voice
-        for event in sorted(staff_events, key=lambda e: (e[0].start, e[0].end)):
+        # A note which has to leave its voice, as that still plays, takes no other's place
+        pushed_out = {id(e) for e in staff_events if _is_voice_busy(e, staff_events)}
+        for event in sorted(
+            staff_events, key=lambda e: (e[0].start, id(e) in pushed_out, e[0].end)
+        ):
             first = event[0]
             active = [(end, voice) for end, voice in active if end > first.start]
             used = {voice for _, voice in active}
@@ -43,6 +47,14 @@ def _rebalance_measure(measure: m.Measure) -> None:
             active.append((first.end, voice))
             for note in event:
                 note.voice = get_xml_voice(staff, voice - 1)
+
+
+def _is_voice_busy(event: list[m.Note], staff_events: list[list[m.Note]]) -> bool:
+    first = event[0]
+    return not first.is_grace and any(
+        e[0].position == first.position and e[0].start < first.start < e[0].end
+        for e in staff_events
+    )
 
 
 def _same_event(a: m.Note, b: m.Note) -> bool:
