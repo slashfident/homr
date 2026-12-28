@@ -112,6 +112,13 @@ class TestMeasureRepair(unittest.TestCase):
             "4C5u+4C3l 48B4u(+4D3l 48A4u- 48B4u- 48C5u- 48B4u- 48A4u- 16B4u- 16C5u)",
         )
 
+    def test_neighbours_with_half_of_their_value(self) -> None:
+        self._assert_length(
+            Fraction(1, 2),
+            "32D4l(+4A4u 32B3l- 8C4l) 4D4l+4G4u",
+            "16D4l(+4A4u 16B3l- 8C4l) 4D4l+4G4u",
+        )
+
     def test_wrong_values_of_runs_in_two_voices(self) -> None:
         right = (
             "8D4v+16C5u( 16D5u- 8E4v+16E5u- 16F5u) "

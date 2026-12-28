@@ -9,7 +9,7 @@ a gap, then it's likely what is printed. If several different changes do, nothin
 import copy
 from collections.abc import Iterator
 from fractions import Fraction
-from itertools import chain, combinations, product
+from itertools import chain, combinations, groupby, product
 
 from homr.music_xml.tokens import end_of, length
 from homr.rereading import Measure, fit_measure
@@ -150,16 +150,20 @@ def _apply(measure: Measure, changes: Changes) -> Measure:
     return Measure(symbols, measure.clefs)
 
 
-def _short_ends(measure: Measure) -> Iterator[Changes]:
-    """The last notes of a beam can have half of their value."""
+def _halved_notes(measure: Measure) -> Iterator[Changes]:
+    """
+    Neighbours in a beam can have half of their value. Not a single note, because the gap can
+    also be a missing dot or a missing note, and not if a dotted note of the beam can miss its
+    second dot.
+    """
     for beam in _beams(measure):
-        value = beam[-1][0].rhythm
-        run = [chord for chord in beam if chord[0].rhythm == value]
-        longer = [
-            v for v in _other_values(value) if length(EncodedSymbol(v)) == 2 * length(beam[-1][0])
-        ]
-        if 1 < len(run) < len(beam) and beam[-len(run) :] == run and longer:
-            yield {id(s): longer[0] for chord in run for s in chord}
+        if any("." in c[0].rhythm for c in beam):
+            continue
+        for value, chords in groupby(beam, key=lambda c: c[0].rhythm):
+            run = list(chords)
+            for other in _other_values(value):
+                if len(run) > 1 and length(EncodedSymbol(other)) == 2 * length(run[0][0]):
+                    yield {id(s): other for chord in run for s in chord}
 
 
 def _fill_gap(measure: Measure, target: Fraction) -> Measure:
@@ -168,10 +172,10 @@ def _fill_gap(measure: Measure, target: Fraction) -> Measure:
         trial = fit_measure(_apply(measure, changes), target)
         if trial.end == target and trial.breaks < min(measure.breaks, _MAX_BREAKS + 1):
             return trial
-    for changes in _short_ends(measure):
+    for changes in _halved_notes(measure):
         trial = fit_measure(_apply(measure, changes), target)
         if trial.end == target and trial.breaks < measure.breaks:
-            return trial
+            return _fill_gap(trial, target)
     return measure
 
 
