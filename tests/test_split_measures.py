@@ -108,3 +108,12 @@ def test_whole_measure_rest_in_one_half_is_as_long_as_the_half() -> None:
     rest = next(n for n in measures[1].findall("note") if n.find("rest") is not None)
     assert rest.findtext("duration") == measures[1].findtext("note/duration")
     assert rest.find("type") is None
+
+
+def test_double_barline_at_the_start_of_a_page() -> None:
+    measures = generate(HEAD + "doublebarline\n" + FULL + BAR + FULL + BAR)[0]
+    assert lengths(measures) == [4, 4]
+    barline = measures[0].find("barline")
+    assert barline is not None
+    assert barline.get("location") == "left"
+    assert barline.findtext("bar-style") == "light-light"

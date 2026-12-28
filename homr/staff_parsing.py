@@ -10,6 +10,7 @@ from homr.image_utils import crop_image_and_return_new_top
 from homr.model import MultiStaff, Staff
 from homr.number_recognition import read_numbers
 from homr.point_mapping import PointMapping, chain, identity, undo_crop, undo_resize
+from homr.repeat_check import correct_repeat_starts
 from homr.simple_logging import eprint
 from homr.staff_dewarping import StaffDewarping, dewarp_staff_image
 from homr.staff_parsing_tromr import parse_staff_tromr
@@ -242,6 +243,7 @@ def parse_staff_image(
     )
     eprint("Running TrOmr inference on staff image", index)
     result = parse_staff_tromr(staff_image=staff_image, staff=transformed_staff, config=config)
+    correct_repeat_starts(staff_image, result, transformed_staff)
     result = read_numbers(staff_image, result, transformed_staff)
     for symbol in result:
         center = _get_symbol_center(symbol)

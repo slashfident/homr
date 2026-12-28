@@ -291,9 +291,14 @@ class PartBuilder:
         closes it. If the measure has no notes yet (the sign is at the start of a line, or
         right after another one) it belongs to the measure before. The first measure is
         kept even without notes: it's a pickup in which this part has nothing, and
-        dropping it would shift the part.
+        dropping it would shift the part. A double barline before the first note of a page
+        separates it from the previous page, so it stays at the start of the first measure.
         """
         rhythm = group.rhythm
+        is_page_start = not self.part.measures and not self.measure.has_notes()
+        if rhythm == "doublebarline" and is_page_start:
+            _add_signs(self.measure.barline("left"), _bar_style(rhythm))
+            return
         right, left = _REPEATS.get(rhythm, (_bar_style(rhythm), []))
         if right is not None:
             is_empty_pickup = "barline" in rhythm and not self.part.measures
