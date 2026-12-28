@@ -7,7 +7,7 @@ a gap, then it's likely what is printed. If several different changes do, nothin
 """
 
 import copy
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from fractions import Fraction
 from itertools import chain, combinations, groupby, pairwise, product
 
@@ -69,15 +69,26 @@ def _changes(measure: Measure) -> Iterator[Changes]:
                     yield {id(s): other for s in symbols}
         for position in {s.position for s in timed}:
             voices.setdefault(position, []).append([s for s in timed if s.position == position])
-    for beam in _beams(measure):
-        values = {c[0].rhythm for c in beam}
-        if len(beam) == _TRIPLET and len(values) == 1:
-            for other in _triplet_value(values.pop()):
-                yield {id(s): other for chord in beam for s in chord}
+    yield from _triplets(measure, _triplet_value)
     for chords in voices.values():
         for first, second in zip(chords, chords[1:], strict=False):
             if _beam(first[0]) == "beamStart" and _beam(second[0]) == "beamStop":
                 yield from _swap(first, second)
+
+
+def _triplets(measure: Measure, other_values: Callable[[str], list[str]]) -> Iterator[Changes]:
+    """The three equal notes of a beam"""
+    for beam in _beams(measure):
+        values = {c[0].rhythm for c in beam}
+        if len(beam) == _TRIPLET and len(values) == 1:
+            for other in other_values(values.pop()):
+                yield {id(s): other for chord in beam for s in chord}
+
+
+def _longer_triplet_value(value: str) -> list[str]:
+    """That of a triplet which has a beam less than the plain notes"""
+    number = value.split("_")[1]
+    return [f"note_{int(number) * 3 // 4}"] if number in ("16", "32", "64") else []
 
 
 def _runs(measure: Measure) -> Iterator[Changes]:
@@ -215,7 +226,12 @@ def _halved_notes(measure: Measure) -> Iterator[Changes]:
 
 def _fill_gap(measure: Measure, target: Fraction) -> Measure:
     """Many notes with a value which is too short leave a gap at the end of their beam."""
-    for changes in chain(_rests_of_triplets(measure), _with_sextuplet(measure), _runs(measure)):
+    for changes in chain(
+        _rests_of_triplets(measure),
+        _with_sextuplet(measure),
+        _triplets(measure, _longer_triplet_value),
+        _runs(measure),
+    ):
         trial = fit_measure(_apply(measure, changes), target)
         if trial.end == target and trial.breaks < min(measure.breaks, _MAX_BREAKS + 1):
             return trial

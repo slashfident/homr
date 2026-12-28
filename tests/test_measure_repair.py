@@ -150,10 +150,11 @@ class TestMeasureRepair(unittest.TestCase):
         )
         self.assertEqual(result.symbols, _symbols(text.format(24, 24)))
 
-    def test_triplet_in_a_measure_which_is_too_long(self) -> None:
+    def test_wrong_value_of_a_triplet(self) -> None:
         text = "r8.C5u+8C3l 8G3l {0}B4u( {0}C5u- {0}D5u) 4C5u+4C3l"
-        result = repair_length(Measure(_symbols(text.format(32))), Fraction(1, 2))
-        self.assertEqual(result.symbols, _symbols(text.format(48)))
+        for wrong in (32, 64):
+            result = repair_length(Measure(_symbols(text.format(wrong))), Fraction(1, 2))
+            self.assertEqual(result.symbols, _symbols(text.format(48)))
 
     def test_missing_dots(self) -> None:
         wrong = "4D5u+4.B4v 2C5u+8A4v 4G4v"
