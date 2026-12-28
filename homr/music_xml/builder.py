@@ -339,17 +339,31 @@ class PartBuilder:
         )
 
     def mark_whole_measure_rests(self) -> None:
-        """A whole rest alone in its staff fills the measure in any meter, e.g. 9/8."""
-        for staff in {n.staff for n in self.measure.notes()}:
-            notes = [n for n in self.measure.notes() if n.staff == staff and not n.is_grace]
-            if len(notes) != 1:
-                continue
+        """
+        A whole rest alone in its voice fills the measure in any meter, e.g. 9/8. So does
+        any rest there which is longer than the meter: the model reads e.g. a dotted half
+        rest in 9/16.
+        """
+        measure_length = self.divisions(self.nominator)
+        by_voice: dict[tuple[int, str | None], list[m.Note]] = defaultdict(list)
+        for note in self.measure.notes():
+            if not note.is_grace:
+                by_voice[(note.staff, note.position)].append(note)
+        for notes in by_voice.values():
             rest = notes[0]
-            is_whole_rest = rest.is_rest and rest.type == "whole" and rest.dots == 0
-            if is_whole_rest and rest.time_modification is None:
+            if len(notes) != 1 or not rest.is_rest or rest.time_modification is not None:
+                continue
+            alone_in_staff = not any(
+                staff == rest.staff and others is not notes
+                for (staff, _), others in by_voice.items()
+            )
+            fills_measure = rest.type == "whole" or (rest.duration or 0) > measure_length
+            if fills_measure and (rest.start == 0 or alone_in_staff):
                 rest.is_measure_rest = True
+                rest.type = "whole"
+                rest.dots = 0
                 rest.start = 0
-                rest.duration = self.divisions(self.nominator)
+                rest.duration = measure_length
 
     def add_measure_rests(self, measure: m.Measure) -> None:
         for staff in (1, 2) if self.part.has_two_staves else (1,):

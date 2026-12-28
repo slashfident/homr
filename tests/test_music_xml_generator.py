@@ -410,6 +410,31 @@ barline . . . . ."""
         self.assertEqual(rest.find("rest").get("measure"), "yes")  # type: ignore[union-attr]
         self.assertEqual(_duration(rest), divisions * 9 // 2)
 
+    def _rest_of_second_voice(self, time_signature: str, rest: str, note: str) -> tuple[bool, int]:
+        """The rest is a measure rest, and its length in 64ths, next to three such notes."""
+        measure = f"""clef_G2 . . . . upper
+timeSignature{time_signature} . . . . .
+{note} C5 _ _ _ upper&{rest} _ _ _ _ upper2
+{note} D5 _ _ _ upper
+{note} E5 _ _ _ upper
+barline . . . . ."""
+        xml = generate_xml(XmlGeneratorArguments(), [read_token_lines(measure.splitlines())], "")
+        divisions = int(xml.findtext("part/measure/attributes/divisions", ""))
+        element = next(n for n in xml.iter("note") if n.find("rest") is not None)
+        self.assertIsNone(element.find("dot"))
+        is_measure_rest = element.find("rest").get("measure") == "yes"  # type: ignore[union-attr]
+        return is_measure_rest, _duration(element) * 16 // divisions
+
+    def test_whole_rest_alone_in_its_voice_fills_the_measure(self) -> None:
+        self.assertEqual(self._rest_of_second_voice("12/8", "rest_1", "note_2"), (True, 96))
+        self.assertEqual(self._rest_of_second_voice("9/8", "rest_1.", "note_4."), (True, 72))
+
+    def test_rest_longer_than_the_measure_fills_it(self) -> None:
+        self.assertEqual(self._rest_of_second_voice("9/16", "rest_2.", "note_8."), (True, 36))
+
+    def test_short_rest_alone_in_its_voice_keeps_its_length(self) -> None:
+        self.assertEqual(self._rest_of_second_voice("3/4", "rest_4", "note_4"), (False, 16))
+
     def test_page_starts_in_the_length_of_its_first_measures(self) -> None:
         three_eight_then_three_four = """clef_G2 . . . . upper
 note_4. C4 _ _ _ upper
