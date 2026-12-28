@@ -9,6 +9,7 @@ a gap, then it's likely what is printed. If several different changes do, nothin
 import copy
 from collections.abc import Iterator
 from fractions import Fraction
+from itertools import chain, combinations, product
 
 from homr.music_xml.tokens import end_of, length
 from homr.rereading import Measure, fit_measure
@@ -25,6 +26,7 @@ _MAX_MISSING = Fraction(1, 16)
 # A voice which starts late or ends early
 _MAX_BREAKS = 1
 _SEXTUPLET = 6
+_MIN_RUN = 4
 _MAX_IN_SEXTUPLET = Fraction(1, 32)
 _VALUES = Vocabulary().rhythm
 
@@ -42,6 +44,11 @@ def _other_values(value: str) -> list[str]:
     if int(number) % 2 == 0:
         candidates.append(f"{kind}_{int(number) // 2}{dots}")
     return [c for c in candidates if c in _VALUES]
+
+
+def _triplet_value(value: str) -> list[str]:
+    number = value.split("_")[1]
+    return [f"note_{int(number) * 3 // 2}"] if number in ("8", "16", "32") else []
 
 
 def _beam(symbol: EncodedSymbol) -> str:
@@ -64,6 +71,25 @@ def _changes(measure: Measure) -> Iterator[Changes]:
         for first, second in zip(chords, chords[1:], strict=False):
             if _beam(first[0]) == "beamStart" and _beam(second[0]) == "beamStop":
                 yield from _swap(first, second)
+
+
+def _runs(measure: Measure) -> Iterator[Changes]:
+    """The value of all short notes of a voice can be wrong, e.g. 32nds instead of 16ths."""
+    voices: dict[tuple[str, str], list[int]] = {}
+    for group in measure.groups:
+        for symbol in group.timed():
+            if _is_beamed([symbol]):
+                voices.setdefault((symbol.position, symbol.rhythm), []).append(id(symbol))
+    changes = [
+        [dict.fromkeys(run, other) for other in (*_other_values(value), *_triplet_value(value))]
+        for (_, value), run in voices.items()
+        if len(run) >= _MIN_RUN
+    ]
+    yield from chain.from_iterable(changes)
+    # Or those of two voices
+    for first, second in combinations(changes, 2):
+        for a, b in product(first, second):
+            yield {**a, **b}
 
 
 def _swap(first: list[EncodedSymbol], second: list[EncodedSymbol]) -> Iterator[Changes]:
@@ -124,11 +150,11 @@ def _apply(measure: Measure, changes: Changes) -> Measure:
     return Measure(symbols, measure.clefs)
 
 
-def _fill_gap_with_sextuplet(measure: Measure, target: Fraction) -> Measure:
-    """Notes of a sextuplet which were read as 64ths leave a gap at the end of their beam."""
-    for changes in _with_sextuplet(measure):
+def _fill_gap(measure: Measure, target: Fraction) -> Measure:
+    """Many notes with a value which is too short leave a gap at the end of their beam."""
+    for changes in chain(_with_sextuplet(measure), _runs(measure)):
         trial = fit_measure(_apply(measure, changes), target)
-        if trial.end == target and trial.breaks < measure.breaks:
+        if trial.end == target and trial.breaks < min(measure.breaks, _MAX_BREAKS + 1):
             return trial
     return measure
 
@@ -137,10 +163,10 @@ def repair_length(measure: Measure, target: Fraction) -> Measure:
     measure = fit_measure(measure, target)
     end = end_of(measure.groups, target)
     if end == target:
-        return _fill_gap_with_sextuplet(measure, target)
+        return _fill_gap(measure, target)
     if end < target - _MAX_MISSING:
         return measure
-    for candidates in (_with_sextuplet(measure), _changes(measure)):
+    for candidates in (_with_sextuplet(measure), _runs(measure), _changes(measure)):
         results: dict[tuple, Measure] = {}
         for changes in candidates:
             trial = fit_measure(_apply(measure, changes), target)

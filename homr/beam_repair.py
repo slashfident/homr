@@ -13,16 +13,19 @@ from dataclasses import dataclass
 from fractions import Fraction
 from itertools import groupby
 
-from homr.music_xml.tokens import is_timed, length
+from homr.music_xml.tokens import end_of, is_timed, length
 from homr.rereading import Measure, fit_measure
 from homr.transformer.vocabulary import (
     OCTAVE_SHIFT_STOP,
     EncodedSymbol,
+    Vocabulary,
     empty,
     is_lower_position,
     nonote,
     split_slur_and_beam,
 )
+
+_VALUES = Vocabulary().rhythm
 
 
 @dataclass
@@ -163,16 +166,16 @@ def _lengthen_last_of_beam(measure: Measure, target: Fraction | None) -> Measure
     return None
 
 
-def _dot_last_of_beam(measure: Measure, target: Fraction | None) -> Measure | None:
-    """A second dot is easily missed. It fits if the voice has a gap of its length."""
+def _add_missing_dot(measure: Measure, target: Fraction) -> Measure | None:
     for event in _events(measure):
-        if not event.is_note or event.beam != "beamStop":
+        is_beamed = event.beam not in (empty, nonote)
+        # In a beam a gap can also be a missing note, except for a second dot
+        if not event.is_note or (is_beamed and event.symbol.get_duration().dots != 1):
             continue
-        if event.symbol.get_duration().dots != 1:
+        rhythm = event.symbol.rhythm + "."
+        if rhythm not in _VALUES:
             continue
-        trial = _replace(
-            measure, target, event.symbol, [_with(event.symbol, event.symbol.rhythm + ".")]
-        )
+        trial = _replace(measure, target, event.symbol, [_with(event.symbol, rhythm)])
         if trial.breaks < measure.breaks and trial.end == measure.end:
             return trial
     return None
@@ -291,7 +294,17 @@ def repair_with_beams(measure: Measure, target: Fraction | None) -> Measure:
         repaired = (
             _shorten_quarter(measure, target)
             or _lengthen_last_of_beam(measure, target)
-            or _dot_last_of_beam(measure, target)
             or _add_shared_note(measure, target)
         )
+    return measure
+
+
+def add_missing_dots(measure: Measure, target: Fraction) -> Measure:
+    """A dot is easily missed. It fits if its voice has a gap of the length of the dot."""
+    if end_of(fit_measure(measure, target).groups, target) != target:
+        return measure
+    dotted: Measure | None = fit_measure(measure, target)
+    while dotted is not None:
+        measure = dotted
+        dotted = _add_missing_dot(measure, target)
     return measure

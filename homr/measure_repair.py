@@ -3,7 +3,7 @@
 from collections import Counter
 from fractions import Fraction
 
-from homr.beam_repair import drop_false_octave_shifts, repair_with_beams
+from homr.beam_repair import add_missing_dots, drop_false_octave_shifts, repair_with_beams
 from homr.false_triplets import remove_false_triplets
 from homr.length_repair import repair_length
 from homr.music_xml.tokens import end_of
@@ -42,6 +42,6 @@ def repair_measures(symbols: list[EncodedSymbol]) -> list[EncodedSymbol]:
         for measure in section:
             repaired = repair_with_beams(remove_false_triplets(measure, target), target)
             if target is not None:
-                repaired = repair_length(repaired, target)
+                repaired = add_missing_dots(repair_length(repaired, target), target)
             result.extend(repaired.symbols)
     return result

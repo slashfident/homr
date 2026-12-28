@@ -1,7 +1,11 @@
 import unittest
 from fractions import Fraction
 
-from homr.beam_repair import drop_false_octave_shifts, repair_with_beams
+from homr.beam_repair import (
+    add_missing_dots,
+    drop_false_octave_shifts,
+    repair_with_beams,
+)
 from homr.length_repair import repair_length
 from homr.measure_repair import repair_measures
 from homr.rereading import Measure
@@ -107,6 +111,22 @@ class TestMeasureRepair(unittest.TestCase):
             "4C5u+4C3l 64B4u(+4D3l 64A4u- 32B4u- 32C5u- 32B4u- 32A4u- 16B4u- 16C5u)",
             "4C5u+4C3l 48B4u(+4D3l 48A4u- 48B4u- 48C5u- 48B4u- 48A4u- 16B4u- 16C5u)",
         )
+
+    def test_wrong_values_of_runs_in_two_voices(self) -> None:
+        right = "8D4v+16C5u( 16D5u- 8E4v+16E5u- 16F5u) 24B2l(+4G4v+4C5u 24C3l- 24B2l- 24C3l- 24B2l- 24C3l)"
+        for wrong in (
+            right.replace("16", "32"),
+            right.replace("16", "32").replace("24", "16"),
+        ):
+            result = repair_length(Measure(_symbols(wrong)), Fraction(1, 2))
+            self.assertEqual(result.symbols, _symbols(right))
+
+    def test_missing_dots(self) -> None:
+        wrong = "4D5u+4.B4v 2C5u+8A4v 4G4v"
+        right = "4.D5u+4.B4v 2C5u+8A4v 4.G4v"
+        for text in (wrong, right):
+            result = add_missing_dots(Measure(_symbols(text)), Fraction(7, 8))
+            self.assertEqual(result.symbols, _symbols(right))
 
     def test_ambiguous_measure_stays(self) -> None:
         text = "4C5u 4D5u 8E5u"
