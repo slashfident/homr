@@ -27,8 +27,8 @@ class _MeasureWriter:
     """
     Writes one voice after the other, as MusicXML readers expect: each voice in the
     order of time, with a backup to the start of the measure before the next one and a
-    forward over gaps. Attributes go into the first voice at their time, directions into
-    the first voice of their staff.
+    forward over gaps. Attributes and barlines within the measure go into the first voice
+    at their time, directions into the first voice of their staff.
     """
 
     def __init__(self, xml: ET.Element) -> None:
@@ -51,7 +51,7 @@ class _MeasureWriter:
                 voice, key=lambda i: (i.time, "") if isinstance(i, m.Attribute) else id(i)
             ):
                 self.write_items(list(group))
-        right = [b for b in barlines if b.location != "left"]
+        right = [b for b in barlines if b.location not in ("left", "middle")]
         if right:
             self.move_to(max(self.cursor, measure.end()))  # a barline ends the measure
         for barline in right:
@@ -72,6 +72,8 @@ class _MeasureWriter:
             _octave_shift(self.xml, item)
         elif isinstance(item, m.Metronome):
             _metronome(self.xml, item)
+        elif isinstance(item, m.Barline):
+            _barline(self.xml, item)
         else:
             _attributes(self.xml, items, self.header)  # type: ignore[arg-type]
             self.header = None
@@ -102,7 +104,9 @@ def _voices(measure: m.Measure) -> list[list[m.Item]]:
     for item in measure.items:
         if isinstance(item, m.Dynamics | m.OctaveShift):
             voices[first_on_staff.get(item.staff, 0)].append(item)
-        elif isinstance(item, m.Attribute | m.Metronome):
+        elif isinstance(item, m.Attribute | m.Metronome) or (
+            isinstance(item, m.Barline) and item.location == "middle"
+        ):
             voices[0].append(item)
     for voice in voices:
         # Stable: graces stay before their note, chord notes after their first note

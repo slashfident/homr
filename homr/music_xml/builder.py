@@ -11,6 +11,7 @@ from homr.music_xml.tokens import (
     SymbolChord,
     TimeSignature,
     division_and_measure_lengths,
+    fit_overfull_measures,
     group_into_chords,
     starts_with_time_signature,
     time_signature_length,
@@ -37,6 +38,46 @@ def get_staff(symbol: EncodedSymbol) -> int:
 def get_xml_voice(staff_num: int, rhythmic_layer: int) -> int:
     """Voice numbers are part-global: staff 1 has voices 1-4, staff 2 voices 5-8."""
     return (staff_num - 1) * 4 + rhythmic_layer + 1
+
+
+def align_overfull_measure(measure: m.Measure, expected: int) -> None:
+    """Recover simultaneous attacks delayed by a wrong voice label on a held note.
+
+    Only trust a continuous pulse present on one staff at *every* attack, filling
+    the meter exactly. Both staves must end on that barline without changing a
+    single duration. Voice allocation later separates newly overlapping notes.
+    """
+    end = measure.end()
+    if end <= expected:
+        return
+    columns: dict[int, list[m.Note]] = defaultdict(list)
+    for note in measure.notes():
+        if not note.duration or note.is_measure_rest:
+            return
+        columns[note.start].append(note)
+    starts: dict[int, int] = {}
+    pulse_staff = {1, 2}
+    ends: dict[int, int] = defaultdict(int)
+    cursor = 0
+    for start, notes in sorted(columns.items()):
+        step = min(note.duration or 0 for note in notes)
+        pulse_staff.intersection_update(n.staff for n in notes if n.duration == step)
+        if not pulse_staff or cursor > start:
+            return
+        starts[start] = cursor
+        for n in notes:
+            ends[n.staff] = max(ends[n.staff], cursor + (n.duration or 0))
+        cursor += step
+    if cursor != expected or ends != {1: expected, 2: expected}:
+        return
+    starts[end] = expected
+    if any(item.time not in starts for item in measure.items if not isinstance(item, m.Note)):
+        return
+    for item in measure.items:
+        if isinstance(item, m.Note):
+            item.start = starts[item.start]
+        else:
+            item.time = starts[item.time]
 
 
 def kind_of(group: SymbolChord) -> str:
@@ -87,6 +128,7 @@ class PartBuilder:
         else:
             inherited_time = None
         self.inherited_time = inherited_time
+        fit_overfull_measures(self.groups, self.nominator, self.nominators)
         self.beats = 4 * constants.duration_of_quarter
         self.time_signature_no = 0
         self.volta_number = 1
@@ -171,11 +213,13 @@ class PartBuilder:
                 measures[0].items.append(m.Time(*self.inherited_time))
             else:
                 beats, beat_type = time_signature_of("timeSignature/4", self.leading_length)
-                measures[0].items.append(m.Time(str(beats), str(beat_type)))
+                measures[0].items.append(m.Time(str(beats), str(beat_type), is_estimated=True))
         return measures
 
     def close_measure(self) -> None:
         self.mark_whole_measure_rests()
+        if self.part.has_two_staves and (self.time_signature_no or self.inherited_time):
+            align_overfull_measure(self.measure, self.divisions(self.nominator))
         self.part.measures.append(self.measure)
         # MusicXML writes a multi-measure rest as that many measures
         number = self.measure.number
@@ -238,7 +282,10 @@ class PartBuilder:
         self.time_signature_no += 1
         self.beats, denominator = time_signature_of(group.symbols[0].rhythm, self.nominator)
         self.nominator = Fraction(self.beats, denominator)
-        self.measure.items.append(m.Time(str(self.beats), str(denominator), self.time))
+        is_estimated = "timeSignature/" in group.symbols[0].rhythm
+        self.measure.items.append(
+            m.Time(str(self.beats), str(denominator), self.time, is_estimated)
+        )
 
     def on_barline(self, group: SymbolChord, _: int) -> None:
         """
@@ -246,9 +293,14 @@ class PartBuilder:
         closes it. If the measure has no notes yet (the sign is at the start of a line, or
         right after another one) it belongs to the measure before. The first measure is
         kept even without notes: it's a pickup in which this part has nothing, and
-        dropping it would shift the part.
+        dropping it would shift the part. A double barline before the first note of a page
+        separates it from the previous page, so it stays at the start of the first measure.
         """
         rhythm = group.rhythm
+        is_page_start = not self.part.measures and not self.measure.has_notes()
+        if rhythm == "doublebarline" and is_page_start:
+            _add_signs(self.measure.barline("left"), _bar_style(rhythm))
+            return
         right, left = _REPEATS.get(rhythm, (_bar_style(rhythm), []))
         if right is not None:
             is_empty_pickup = "barline" in rhythm and not self.part.measures
@@ -297,17 +349,29 @@ class PartBuilder:
         )
 
     def mark_whole_measure_rests(self) -> None:
-        """A whole rest alone in its staff fills the measure in any meter, e.g. 9/8."""
-        for staff in {n.staff for n in self.measure.notes()}:
-            notes = [n for n in self.measure.notes() if n.staff == staff and not n.is_grace]
-            if len(notes) != 1:
+        """
+        A whole rest alone in its voice fills the measure in any meter, e.g. 9/8. So does
+        any rest there which is longer than the meter: the model reads e.g. a dotted half
+        rest in 9/16.
+        """
+        measure_length = self.divisions(self.nominator)
+        notes = [n for n in self.measure.notes() if not n.is_grace]
+        for rest in notes:
+            if not rest.is_rest or rest.time_modification is not None:
                 continue
-            rest = notes[0]
-            is_whole_rest = rest.is_rest and rest.type == "whole" and rest.dots == 0
-            if is_whole_rest and rest.time_modification is None:
+            in_staff = [n for n in notes if n.staff == rest.staff and n is not rest]
+            if in_staff and (
+                rest.start != 0
+                # A note which starts during the rest got the voice of the rest by mistake
+                or any(n.position == rest.position and n.start >= rest.end for n in in_staff)
+            ):
+                continue
+            if rest.type == "whole" or (rest.duration or 0) > measure_length:
                 rest.is_measure_rest = True
+                rest.type = "whole"
+                rest.dots = 0
                 rest.start = 0
-                rest.duration = self.divisions(self.nominator)
+                rest.duration = measure_length
 
     def add_measure_rests(self, measure: m.Measure) -> None:
         for staff in (1, 2) if self.part.has_two_staves else (1,):

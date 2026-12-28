@@ -648,9 +648,50 @@ def _remove_redudant_clefs_keys_and_time_signatures(
     return result_chords
 
 
+_OTHER_VOICE = {"upper": "upper2", "upper2": "upper", "lower": "lower2", "lower2": "lower"}
+
+
+def _is_in_beam(symbol: EncodedSymbol) -> bool:
+    beam = split_slur_and_beam(symbol.slur)[1]
+    return beam not in (nonote, empty) and symbol.get_duration().fraction < Fraction(1, 4)
+
+
+def _separate_shared_noteheads(chord: list[EncodedSymbol]) -> list[EncodedSymbol]:
+    """
+    A pitch which a position has twice, once in a beam and once as a longer note without a
+    beam, is a notehead which two voices share. The longer one belongs to the other voice. If
+    that has notes, it is dropped, because the beam needs the shorter one, unless it is a part
+    of an octave.
+    """
+    result = []
+    positions = {s.position for s in chord}
+    for symbol in chord:
+        other_voice = _OTHER_VOICE.get(symbol.position)
+        value = symbol.get_duration().fraction
+        is_shared = not _is_in_beam(symbol) and any(
+            (s.pitch, s.position) == (symbol.pitch, symbol.position)
+            and _is_in_beam(s)
+            and s.get_duration().fraction < value
+            for s in chord
+        )
+        if other_voice is None or symbol.pitch in (nonote, empty) or not is_shared:
+            result.append(symbol)
+        elif other_voice not in positions or any(
+            s.position == other_voice
+            and s.get_duration().fraction == value
+            and s.pitch[:-1] == symbol.pitch[:-1]
+            for s in chord
+        ):
+            moved = copy.copy(symbol)
+            moved.position = other_voice
+            result.append(moved)
+    return result
+
+
 def _remove_duplicated_piches(chord: list[EncodedSymbol]) -> list[EncodedSymbol]:
     if len(chord) <= 1 or not chord[0].rhythm.startswith(("note", "rest")):
         return chord
+    chord = _separate_shared_noteheads(chord)
     by_pitch: dict[str, EncodedSymbol] = {}
     order_of_appearance = []
     for symbol in chord:
@@ -735,16 +776,31 @@ def _remove_tuplets(measure: list[list[EncodedSymbol]]) -> list[list[EncodedSymb
     return [[symbol.remove_tuplet() for symbol in chord] for chord in measure]
 
 
+def _has_only_complete_tuplets(measure: list[list[EncodedSymbol]]) -> bool:
+    """Whether the tuplets which follow each other in a position add up to a plain value."""
+    open_tuplets: dict[str, Fraction] = {}
+    for chord in measure:
+        for symbol in {s.position: s for s in chord}.values():
+            if not symbol.rhythm.startswith(("note", "rest")):
+                continue
+            total = open_tuplets.pop(symbol.position, Fraction(0))
+            if symbol.get_duration().actual_notes != 1:
+                open_tuplets[symbol.position] = total + symbol.get_duration().fraction
+            elif total.denominator & (total.denominator - 1):
+                return False
+    return not any(t.denominator & (t.denominator - 1) for t in open_tuplets.values())
+
+
 def _fix_over_eager_tuplets(chords: list[list[EncodedSymbol]]) -> list[list[EncodedSymbol]]:
     """
-    The transformer tends to add too many tuplets, so we remove them
+    The transformer tends to add too many tuplets, so we remove incomplete ones
     based on the length of a measurement.
     """
     measures = _group_into_measures(chords)
     mean = _get_typical_duration_of_measures(measures)
     result = []
     for i, measure in enumerate(measures):
-        if _get_duration_of_measure(measure) < mean:
+        if _get_duration_of_measure(measure) < mean and not _has_only_complete_tuplets(measure):
             eprint("Removing tuplets from measure #", i + 1)
             result.append(_remove_tuplets(measure))
         else:

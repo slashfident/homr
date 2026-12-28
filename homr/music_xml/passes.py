@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from fractions import Fraction
+from itertools import pairwise
 
 from homr.music_xml import mapping
 from homr.music_xml import model as m
@@ -31,7 +32,11 @@ def _rebalance_measure(measure: m.Measure) -> None:
         by_staff[event[0].staff].append(event)
     for staff, staff_events in by_staff.items():
         active: list[tuple[int, int]] = []  # end and voice
-        for event in sorted(staff_events, key=lambda e: (e[0].start, e[0].end)):
+        # A note which has to leave its voice, as that still plays, takes no other's place
+        pushed_out = {id(e) for e in staff_events if _is_voice_busy(e, staff_events)}
+        for event in sorted(
+            staff_events, key=lambda e: (e[0].start, id(e) in pushed_out, e[0].end)
+        ):
             first = event[0]
             active = [(end, voice) for end, voice in active if end > first.start]
             used = {voice for _, voice in active}
@@ -42,6 +47,14 @@ def _rebalance_measure(measure: m.Measure) -> None:
             active.append((first.end, voice))
             for note in event:
                 note.voice = get_xml_voice(staff, voice - 1)
+
+
+def _is_voice_busy(event: list[m.Note], staff_events: list[list[m.Note]]) -> bool:
+    first = event[0]
+    return not first.is_grace and any(
+        e[0].position == first.position and e[0].start < first.start < e[0].end
+        for e in staff_events
+    )
 
 
 def _same_event(a: m.Note, b: m.Note) -> bool:
@@ -238,7 +251,57 @@ def _write_beams(notes: list[m.Note]) -> None:
             note.beams.append((level, beam))
 
 
-PASSES = [rebalance_voices, convert_ties, add_accidentals, add_stems, convert_beams, mark_tuplets]
+def close_shared_curves(part: m.Part) -> None:
+    """Two overlapping unisons can share one endpoint at a barline.
+
+    The decoder can mark the destination only once. If convert_ties already
+    consumed that endpoint, preserve its playback tie and close the second
+    printed arc as a slur. Leave possible longer phrases alone.
+    """
+    later_stops: set[tuple[int, int | None]] = set()
+    for left, right in reversed(list(pairwise(part.measures))):
+        later_stops.update(
+            (n.staff, s.number) for n in right.notes() for s in n.slurs if s.type == "stop"
+        )
+        boundary = left.end()
+        endings = [n for n in left.notes() if n.end == boundary and not n.is_grace]
+        for target in right.notes():
+            if target.start or target.pitch is None or "stop" not in target.ties or target.slurs:
+                continue
+            sources = [n for n in endings if n.staff == target.staff and n.pitch == target.pitch]
+            if len(sources) != 2:
+                continue
+            tied, other = sorted(sources, key=lambda n: n.voice != target.voice)
+            if (
+                tied.voice != target.voice
+                or "start" not in tied.ties
+                or other.voice == tied.voice
+                or other.start == tied.start
+                or other.ties
+                or len(other.slurs) != 1
+                or other.slurs[0].type != "start"
+            ):
+                continue
+            number = other.slurs[0].number
+            has_stop = any(
+                n.staff == other.staff
+                and n.start >= other.start
+                and m.Slur("stop", number) in n.slurs
+                for n in left.notes()
+            )
+            if not has_stop and (other.staff, number) not in later_stops:
+                target.slurs.append(m.Slur("stop", number))
+
+
+PASSES = [
+    rebalance_voices,
+    convert_ties,
+    add_accidentals,
+    close_shared_curves,
+    add_stems,
+    convert_beams,
+    mark_tuplets,
+]
 
 
 def shorten_measure_rests_in_pickup(parts: list[m.Part]) -> None:
