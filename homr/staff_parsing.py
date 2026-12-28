@@ -268,7 +268,7 @@ def reread_suspicious_staffs(readings: dict[tuple[int, int], StaffReading]) -> N
             if is_suspicious(reading.symbols, typical, key):
                 eprint("Reading staff", reading.index, "again")
                 reading.symbols = reread_staff_tromr(
-                    reading.symbols, reading.staff, reading.image, typical
+                    reading.symbols, reading.staff, reading.image, typical, key
                 )
 
 

@@ -26,15 +26,19 @@ def parse_staff_tromr(staff: Staff, staff_image: NDArray, config: Config) -> lis
 
 
 def reread_staff_tromr(
-    symbols: list[EncodedSymbol], staff: Staff, staff_image: NDArray, typical: Fraction | None
+    symbols: list[EncodedSymbol],
+    staff: Staff,
+    staff_image: NDArray,
+    typical: Fraction | None,
+    key: str | None,
 ) -> list[EncodedSymbol]:
     """
     Reads a staff again whose symbols from parse_staff_tromr don't make sense.
-    typical is the usual length of a measure.
+    typical is the usual length of a measure, key the usual key of the part.
     """
     if inference is None:
         return symbols
-    symbols = reread(symbols, staff_image, staff, inference, typical)
+    symbols = reread(symbols, staff_image, staff, inference, typical, key)
     _recover_staff_pitches(staff, symbols)
     return symbols
 

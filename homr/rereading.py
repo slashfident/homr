@@ -417,13 +417,21 @@ def _keep_incoming_slurs(source: Measure, chosen: Measure) -> None:
 
 
 def combine(
-    readings: list[list[EncodedSymbol]], staff: Staff, typical: Fraction | None
+    readings: list[list[EncodedSymbol]],
+    staff: Staff,
+    typical: Fraction | None,
+    key: str | None = None,
 ) -> tuple[list[EncodedSymbol], bool]:
     """
     The best measures of the readings of a staff, the first reading is preferred. Also
-    returns whether all of them make sense.
+    returns whether all of them make sense. key is the usual one of the part: if the first
+    reading has it, too, the others can't change it.
     """
-    signs = _majority((leading_signs(r) for r in readings), leading_signs(readings[0]))
+    is_usual = leading_key(readings[0]) == key
+    signs = _majority(
+        (leading_signs(r) for r in readings if not is_usual or leading_key(r) == key),
+        leading_signs(readings[0]),
+    )
     with_signs = [split_into_measures(r) for r in readings if leading_signs(r) == signs]
     count = _majority((len(r) for r in with_signs), len(with_signs[0]))
     measures = [r for r in with_signs if len(r) == count]
@@ -458,6 +466,7 @@ def reread(
     staff: Staff,
     inference: Inference,
     typical: Fraction | None,
+    key: str | None = None,
 ) -> list[EncodedSymbol]:
     """Reads the staff until every measure makes sense and returns the best measures."""
     readings = [symbols]
@@ -467,7 +476,7 @@ def reread(
         if len(readings) < _MIN_READINGS:
             continue
         # Combining changes slurs
-        result, makes_sense = combine(copy.deepcopy(readings), staff, typical)
+        result, makes_sense = combine(copy.deepcopy(readings), staff, typical, key)
         if makes_sense:
             break
     eprint("Read the staff", len(readings), "times")

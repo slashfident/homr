@@ -84,6 +84,13 @@ class TestRereading(unittest.TestCase):
         self.assertEqual(leading_signs(result), ("clef_G2", "keySignature_-3"))
         self.assertEqual(result, good)
 
+    def test_usual_key_of_the_part_stays(self) -> None:
+        first = _staff(LONG, GOOD, key=5)
+        good = _staff(GOOD, GOOD, key=4)
+        readings = [first, good, good, _staff(GOOD, GOOD, key=5)]
+        result, _ = combine(readings, self.staff, FULL, "keySignature_5")
+        self.assertEqual(result, _staff(GOOD, GOOD, key=5))
+
     def test_majority_decides_on_marks(self) -> None:
         first = [_note("1", "A4", "b", "accent_trill")]
         other = [_note("1", "A4", "_", "accent")]
