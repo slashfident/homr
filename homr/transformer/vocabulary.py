@@ -651,28 +651,34 @@ def _remove_redudant_clefs_keys_and_time_signatures(
 _OTHER_VOICE = {"upper": "upper2", "upper2": "upper", "lower": "lower2", "lower2": "lower"}
 
 
+def _is_in_beam(symbol: EncodedSymbol) -> bool:
+    beam = split_slur_and_beam(symbol.slur)[1]
+    return beam not in (nonote, empty) and symbol.get_duration().fraction < Fraction(1, 4)
+
+
 def _separate_shared_noteheads(chord: list[EncodedSymbol]) -> list[EncodedSymbol]:
     """
     A pitch which a position has twice, once in a beam and once as a longer note without a
-    beam, is a notehead which two voices share. The longer one belongs to the other voice.
+    beam, is a notehead which two voices share. The longer one belongs to the other voice. If
+    that has notes, it is dropped, because the beam needs the shorter one.
     """
-    result = list(chord)
+    result = []
     positions = {s.position for s in chord}
-    for i, symbol in enumerate(chord):
+    for symbol in chord:
         other_voice = _OTHER_VOICE.get(symbol.position)
-        if other_voice is None or other_voice in positions or symbol.pitch in (nonote, empty):
-            continue
-        if split_slur_and_beam(symbol.slur)[1] not in (nonote, empty):
-            continue
         value = symbol.get_duration().fraction
-        if any(
+        is_shared = not _is_in_beam(symbol) and any(
             (s.pitch, s.position) == (symbol.pitch, symbol.position)
-            and split_slur_and_beam(s.slur)[1] not in (nonote, empty)
+            and _is_in_beam(s)
             and s.get_duration().fraction < value
             for s in chord
-        ):
-            result[i] = copy.copy(symbol)
-            result[i].position = other_voice
+        )
+        if other_voice is None or symbol.pitch in (nonote, empty) or not is_shared:
+            result.append(symbol)
+        elif other_voice not in positions:
+            moved = copy.copy(symbol)
+            moved.position = other_voice
+            result.append(moved)
     return result
 
 

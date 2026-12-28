@@ -60,6 +60,7 @@ _MAX_MEASURE_LENGTH = 2
 _MIN_THREES_IN_A_WHOLE_RUN = _MAX_THREES_IN_A_ROW + 1
 
 _PLAIN = re.compile(r"(note|rest)_(4|8|16|32|64)$")
+_VALUE_OF_TRIPLET = {str(value * 3 // 2): str(value) for value in (4, 8, 16, 32, 64)}
 
 
 def _as_triplet(symbol: EncodedSymbol) -> EncodedSymbol:
@@ -373,6 +374,16 @@ def _count_by_note_value(
     return Counter(_note_value(symbols, indices) for in_measure in chosen for indices in in_measure)
 
 
+def _count_read_triplets(symbols: list[EncodedSymbol]) -> Counter[str]:
+    """The triplets of each plain note value which the page already shows as triplets."""
+    notes: Counter[str] = Counter()
+    for chord in sort_token_chords(symbols):
+        for value in {s.rhythm.removeprefix("note_") for s in chord}:
+            if value in _VALUE_OF_TRIPLET:
+                notes[_VALUE_OF_TRIPLET[value]] += 1
+    return Counter({value: count // 3 for value, count in notes.items()})
+
+
 def restore_unmarked_triplets(symbols: list[EncodedSymbol]) -> list[EncodedSymbol]:
     """
     Takes the symbols of one voice of a page and returns them with the triplets
@@ -392,7 +403,7 @@ def restore_unmarked_triplets(symbols: list[EncodedSymbol]) -> list[EncodedSymbo
                 if _leads_away(measure, in_measure, measure_length):
                     continue
             chosen.append(in_measure)
-    shown = _count_by_note_value(symbols, chosen)
+    shown = _count_by_note_value(symbols, chosen) + _count_read_triplets(symbols)
     triplets |= {
         index
         for in_measure in chosen

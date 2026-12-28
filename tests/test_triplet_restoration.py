@@ -183,6 +183,14 @@ class TestTripletRestoration(unittest.TestCase):
 
         self.assertEqual(_rhythms(result, "upper"), ["note_8"] * 20)
 
+    def test_triplets_which_were_read_as_such_count_for_the_page(self) -> None:
+        printed = THREES_AGAINST_QUARTERS.replace("note_8", "note_12")
+        voice = _voice(HEADER, printed, *[THREES_AGAINST_QUARTERS] * 2)
+
+        result = restore_unmarked_triplets(voice)
+
+        self.assertEqual(_rhythms(result, "upper"), ["note_12"] * 18)
+
     def test_on_a_page_in_triplets_a_measure_which_makes_sense_is_left_alone(self) -> None:
         # Nothing in the measure says how long the six eighths take, so they stay as read
         voice = _voice(HEADER, *[THREES_AGAINST_QUARTERS] * 6, SIX_ALONE)

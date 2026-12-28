@@ -6,7 +6,7 @@ from homr.beam_repair import (
     drop_false_octave_shifts,
     repair_with_beams,
 )
-from homr.length_repair import repair_length
+from homr.length_repair import repair_length, restore_sextuplets_with_rest
 from homr.measure_repair import repair_measures
 from homr.rereading import Measure
 from homr.transformer.vocabulary import EncodedSymbol, remove_duplicated_symbols
@@ -131,6 +131,25 @@ class TestMeasureRepair(unittest.TestCase):
             result = repair_length(Measure(_symbols(wrong)), Fraction(1, 2))
             self.assertEqual(result.symbols, _symbols(right))
 
+    def test_long_run_of_triplets(self) -> None:
+        run = [f"{{}}{p}4u" for p in "FDAFAFDFDADA"]
+        right = " ".join(run).format(*[12] * 12)
+        wrong = " ".join(run).format(*[8] * 12)
+        result = repair_length(Measure(_symbols(wrong)), Fraction(1))
+        self.assertEqual(result.symbols, _symbols(right))
+
+    def test_rest_of_triplet(self) -> None:
+        text = "r{}C5u+4C4l 12D5u( 12E5u) 4C5u+4C4l"
+        result = repair_length(Measure(_symbols(text.format(8))), Fraction(1, 2))
+        self.assertEqual(result.symbols, _symbols(text.format(12)))
+
+    def test_rest_of_sextuplet(self) -> None:
+        text = "r{0}C5u+8C4l {1}A5u( {1}G5u- {1}F5u-+8C4l {1}E5u- {1}D5u) 4C5u+4C4l"
+        result = restore_sextuplets_with_rest(
+            Measure(_symbols(text.format(16, 48))), Fraction(1, 2)
+        )
+        self.assertEqual(result.symbols, _symbols(text.format(24, 24)))
+
     def test_missing_dots(self) -> None:
         wrong = "4D5u+4.B4v 2C5u+8A4v 4G4v"
         right = "4.D5u+4.B4v 2C5u+8A4v 4.G4v"
@@ -142,6 +161,11 @@ class TestMeasureRepair(unittest.TestCase):
         for text in ("4C4l+8G4v 4E4l+8F4v 8D4v 4C4u 8A4m", "4G4l+4D5u 8E4m+8D5u"):
             measure = Measure(_symbols(text))
             self.assertEqual(add_missing_dots(measure, measure.end).symbols, _symbols(text))
+
+    def test_shared_notehead_when_the_other_voice_has_notes(self) -> None:
+        text = "4C5u+4C4v+12C4v( 12F4v- 12D4v)"
+        result = remove_duplicated_symbols(_symbols(text))
+        self.assertEqual(result, _symbols(text.replace("+4C4v", "")))
 
     def test_ambiguous_measure_stays(self) -> None:
         text = "4C5u 4D5u 8E5u"

@@ -68,3 +68,10 @@ def test_mordent_stays() -> None:
 
 def test_unclear_image_stays() -> None:
     assert read(draw()) == "trill"
+
+
+def test_separate_letters_stay() -> None:
+    image = draw()
+    cv2.rectangle(image, (X - 6, TOP - 24), (X - 2, TOP - 13), 0, 2)
+    cv2.rectangle(image, (X + 1, TOP - 21), (X + 6, TOP - 13), 0, 2)
+    assert read(image) == "trill"

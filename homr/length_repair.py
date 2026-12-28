@@ -9,7 +9,7 @@ a gap, then it's likely what is printed. If several different changes do, nothin
 import copy
 from collections.abc import Iterator
 from fractions import Fraction
-from itertools import chain, combinations, groupby, product
+from itertools import chain, combinations, groupby, pairwise, product
 
 from homr.music_xml.tokens import end_of, length
 from homr.rereading import Measure, fit_measure
@@ -27,6 +27,7 @@ _MAX_MISSING = Fraction(1, 16)
 _MAX_BREAKS = 1
 _SEXTUPLET = 6
 _MIN_RUN = 4
+_MAX_IN_RUN = Fraction(1, 8)
 _MAX_IN_SEXTUPLET = Fraction(1, 32)
 _VALUES = Vocabulary().rhythm
 
@@ -78,7 +79,7 @@ def _runs(measure: Measure) -> Iterator[Changes]:
     voices: dict[tuple[str, str], list[int]] = {}
     for group in measure.groups:
         for symbol in group.timed():
-            if _is_beamed([symbol]):
+            if symbol.rhythm.startswith("note") and length(symbol) <= _MAX_IN_RUN:
                 voices.setdefault((symbol.position, symbol.rhythm), []).append(id(symbol))
     changes = [
         [dict.fromkeys(run, other) for other in (*_other_values(value), *_triplet_value(value))]
@@ -90,6 +91,19 @@ def _runs(measure: Measure) -> Iterator[Changes]:
     for first, second in combinations(changes, 2):
         for a, b in product(first, second):
             yield {**a, **b}
+
+
+def _rests_of_triplets(measure: Measure) -> Iterator[Changes]:
+    """A rest which is the first or last part of a triplet is easily read as a plain one."""
+    voices: dict[str, list[EncodedSymbol]] = {}
+    for group in measure.groups:
+        for symbol in group.timed():
+            voices.setdefault(symbol.position, []).append(symbol)
+    for voice in voices.values():
+        for first, second in chain(pairwise(voice), pairwise(reversed(voice))):
+            value = _triplet_value(first.rhythm)
+            if first.rhythm.startswith("rest") and value == [second.rhythm]:
+                yield {id(first): value[0].replace("note", "rest")}
 
 
 def _swap(first: list[EncodedSymbol], second: list[EncodedSymbol]) -> Iterator[Changes]:
@@ -132,6 +146,33 @@ def _with_sextuplet(measure: Measure) -> Iterator[Changes]:
             yield {**changes, **{id(s): rest for chord in beam[_SEXTUPLET:] for s in chord}}
 
 
+def _sextuplets_with_rest(measure: Measure) -> Iterator[Changes]:
+    """A sextuplet can start with a rest, then its beam has five notes."""
+    before: dict[str, EncodedSymbol] = {}
+    rests: dict[int, EncodedSymbol] = {}
+    for group in measure.groups:
+        for symbol in group.timed():
+            rest = before.get(symbol.position)
+            if rest is not None and rest.rhythm.startswith("rest"):
+                rests[id(symbol)] = rest
+        before.update({s.position: s for s in group.timed()})
+    for beam in _beams(measure):
+        rest = rests.get(id(beam[0][0]))
+        if rest is None or len(beam) != _SEXTUPLET - 1 or len({c[0].rhythm for c in beam}) > 1:
+            continue
+        for value in ("24", "48"):
+            changes = {id(s): f"note_{value}" for chord in beam for s in chord}
+            yield {**changes, id(rest): f"rest_{value}"}
+
+
+def restore_sextuplets_with_rest(measure: Measure, target: Fraction) -> Measure:
+    for changes in _sextuplets_with_rest(measure):
+        trial = fit_measure(_apply(measure, changes), target)
+        if trial.end == target and trial.breaks < measure.breaks:
+            return trial
+    return measure
+
+
 def _is_beamed(chord: list[EncodedSymbol]) -> bool:
     return all(s.rhythm.startswith("note") and _beam(s) not in (empty, nonote) for s in chord)
 
@@ -168,7 +209,7 @@ def _halved_notes(measure: Measure) -> Iterator[Changes]:
 
 def _fill_gap(measure: Measure, target: Fraction) -> Measure:
     """Many notes with a value which is too short leave a gap at the end of their beam."""
-    for changes in chain(_with_sextuplet(measure), _runs(measure)):
+    for changes in chain(_rests_of_triplets(measure), _with_sextuplet(measure), _runs(measure)):
         trial = fit_measure(_apply(measure, changes), target)
         if trial.end == target and trial.breaks < min(measure.breaks, _MAX_BREAKS + 1):
             return trial
@@ -186,7 +227,12 @@ def repair_length(measure: Measure, target: Fraction) -> Measure:
         return _fill_gap(measure, target)
     if end < target - _MAX_MISSING:
         return measure
-    for candidates in (_with_sextuplet(measure), _runs(measure), _changes(measure)):
+    for candidates in (
+        _rests_of_triplets(measure),
+        _with_sextuplet(measure),
+        _runs(measure),
+        _changes(measure),
+    ):
         results: dict[tuple, Measure] = {}
         for changes in candidates:
             trial = fit_measure(_apply(measure, changes), target)
