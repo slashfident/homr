@@ -114,6 +114,16 @@ class TestRereading(unittest.TestCase):
         result, _ = combine([first, other, other], self.staff, FULL)
         self.assertEqual(result, other)
 
+    def test_first_reading_decides_on_octave_shift_of_half_the_readings(self) -> None:
+        plain = _staff(GOOD)
+        shift = EncodedSymbol("octaveShift_8vb", ".", ".", ".", ".", "lower")
+        shifted = [*plain[:3], shift, *plain[3:]]
+        for first, other in ((plain, shifted), (shifted, plain)):
+            result, _ = combine([first, first, other, other], self.staff, FULL)
+            self.assertEqual(result, first)
+            result, _ = combine([first, other, other, other], self.staff, FULL)
+            self.assertEqual(result == other, other is plain)
+
     def test_double_barline_of_one_other_reading_is_not_enough(self) -> None:
         first = _staff(GOOD)
         other = copy.deepcopy(first)

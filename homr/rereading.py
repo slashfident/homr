@@ -377,15 +377,16 @@ def _replace(
 
 def _vote_on_signs(symbols: list[EncodedSymbol], readings: list[Measure]) -> list[EncodedSymbol]:
     """
-    Drops time signatures and octave shifts which less than half of the readings have. A
-    double barline or repeat is easily missed but rarely made up, so the first reading or
-    two others are enough for it.
+    Drops time signatures and octave shifts which less than half of the readings have, or
+    exactly half if the first reading isn't one of them. A double barline or repeat is
+    easily missed but rarely made up, so the first reading or two others are enough for it.
     """
     rhythms = [{s.rhythm for s in reading.symbols} for reading in readings]
     replacements: dict[int, EncodedSymbol | None] = {}
     for symbol in symbols:
         if symbol.rhythm.startswith(("timeSignature", "octaveShift")):
-            if 2 * sum(symbol.rhythm in r for r in rhythms) < len(readings):
+            votes = 2 * sum(symbol.rhythm in r for r in rhythms)
+            if votes < len(readings) + (symbol.rhythm not in rhythms[0]):
                 replacements[id(symbol)] = None
     barlines = [r.symbols[-1].rhythm for r in readings if _is_barline(r.symbols[-1])]
     if barlines and symbols and _is_barline(symbols[-1]):
