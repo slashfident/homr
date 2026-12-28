@@ -21,6 +21,7 @@ from homr.staff_regions import StaffRegions
 from homr.system_repair import _layout
 from homr.transformer.configs import Config, default_config
 from homr.transformer.vocabulary import EncodedSymbol, remove_duplicated_symbols
+from homr.trill_check import drop_false_trills
 from homr.triplet_restoration import restore_unmarked_triplets
 from homr.type_definitions import NDArray
 
@@ -277,6 +278,7 @@ def finish_staff(
     """Reads the numbers and sets the coordinates of the symbols in the input image."""
     staff_image, index = reading.image, reading.index
     correct_repeat_starts(staff_image, reading.symbols, reading.staff)
+    drop_false_trills(staff_image, reading.symbols, reading.staff)
     result = read_numbers(staff_image, reading.symbols, reading.staff)
     for symbol in result:
         center = _get_symbol_center(symbol)
