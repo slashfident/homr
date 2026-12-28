@@ -1,6 +1,7 @@
 import unittest
 
 from homr.false_triplets import remove_false_triplets
+from homr.rereading import Measure
 from homr.transformer.vocabulary import EncodedSymbol
 
 
@@ -20,10 +21,11 @@ def _symbols(text: str) -> list[EncodedSymbol]:
 class TestFalseTriplets(unittest.TestCase):
     def test_removes_triplet_which_leaves_a_gap(self) -> None:
         for wrong in ("12+4.l 12 8 4.+4.l", "12+4.l 12 12 4.+4.l"):
-            result = remove_false_triplets(_symbols(wrong))
+            result = remove_false_triplets(Measure(_symbols(wrong)), None).symbols
             self.assertEqual(result, _symbols("8+4.l 8 8 4.+4.l"))
 
     def test_keeps_real_triplet(self) -> None:
         for right in ("12+4l 12 12 4+4l", "12+8l 12+8l 12 4+4l", "12 12 12 4"):
             symbols = _symbols(right)
-            self.assertEqual(remove_false_triplets(symbols), symbols)
+            result = remove_false_triplets(Measure(symbols), None).symbols
+            self.assertEqual(result, symbols)

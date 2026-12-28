@@ -1,0 +1,122 @@
+import unittest
+from fractions import Fraction
+
+from homr.beam_repair import drop_false_octave_shifts, repair_with_beams
+from homr.length_repair import repair_length
+from homr.measure_repair import repair_measures
+from homr.rereading import Measure
+from homr.transformer.vocabulary import EncodedSymbol, remove_duplicated_symbols
+
+_POSITIONS = {"u": "upper", "v": "upper2", "l": "lower", "m": "lower2"}
+_BEAMS = {"(": "beamStart", "-": "beamContinue", ")": "beamStop"}
+
+
+def _symbols(text: str) -> list[EncodedSymbol]:
+    """
+    E.g. "16C5u( 4A4v+8C4l)": the value, the pitch, the position (u, v for the voices of the
+    upper and l, m for those of the lower staff) and the beam of notes, + joins a chord.
+    """
+    result: list[EncodedSymbol] = []
+    for chord in text.split():
+        if chord == "|":
+            result.append(EncodedSymbol("barline"))
+            continue
+        for i, note in enumerate(chord.split("+")):
+            if i > 0:
+                result.append(EncodedSymbol("chord"))
+            slur = _BEAMS.get(note[-1], "_")
+            body = note.rstrip("(-)")
+            kern, pitch, position = body[:-3], body[-3:-1], _POSITIONS[body[-1]]
+            if kern.startswith("r"):
+                result.append(EncodedSymbol(f"rest_{kern[1:]}", "_", "_", "_", "_", position))
+            else:
+                result.append(EncodedSymbol(f"note_{kern}", pitch, "_", "_", slur, position))
+    return result
+
+
+class TestMeasureRepair(unittest.TestCase):
+    def _assert_beams(self, wrong: str, right: str) -> None:
+        for text in (wrong, right):
+            result = repair_with_beams(Measure(_symbols(text)), Fraction(1, 2))
+            self.assertEqual(result.symbols, _symbols(right))
+
+    def test_quarter_starts_beam_of_its_voice(self) -> None:
+        self._assert_beams(
+            "4G5u+4C4l 16F5u- 16B5u- 16A5u) 4F5u+4C4l",
+            "16G5u(+4C4l 16F5u- 16B5u- 16A5u) 4F5u+4C4l",
+        )
+
+    def test_quarter_starts_beam_which_crosses_the_staves(self) -> None:
+        self._assert_beams(
+            "4G4v+16E5u(+4G3m 16F5u- 16E5u-+8B3l) 16D5u) 4E5u+4G3m",
+            "8G4v(+16E5u(+4G3m 16F5u- 16E5u-+8B3l) 16D5u) 4E5u+4G3m",
+        )
+
+    def test_quarter_with_another_note_before_the_beam_stays(self) -> None:
+        text = "4D5v+16A5u( r16C4v+16C5u- 8D5v-+16D5u- 16E5u) 4A4v+4F5u"
+        result = repair_with_beams(Measure(_symbols(text)), Fraction(1, 2))
+        self.assertEqual(result.symbols, _symbols(text))
+
+    def test_last_note_of_beam_is_not_too_short(self) -> None:
+        self._assert_beams(
+            "4C5u+4C3l 4C5u+16F3l( 16E3l- 16D3l- 32C3l)",
+            "4C5u+4C3l 4C5u+16F3l( 16E3l- 16D3l- 16C3l)",
+        )
+
+    def test_notehead_shared_by_two_voices(self) -> None:
+        self._assert_beams(
+            "16B4u(+r16C4v 16C5u) 8D5u+16B4v- 16A4v) 4D5u+4G4v",
+            "16B4u(+r16C4v 16C5u)+16C5v( 8D5u+16B4v- 16A4v) 4D5u+4G4v",
+        )
+
+    def test_beamed_and_long_note_on_one_notehead(self) -> None:
+        result = remove_duplicated_symbols(_symbols("4C5u+16C5u( 16B4u- 8C5u)"))
+        self.assertEqual(result, _symbols("4C5v+16C5u( 16B4u- 8C5u)"))
+
+    def test_tie_does_not_lead_into_octave_line(self) -> None:
+        def tied(start_pitch: str) -> list[EncodedSymbol]:
+            return [
+                EncodedSymbol("note_4", start_pitch, "_", "_", "slurStart", "upper"),
+                EncodedSymbol("octaveShift_down8", position="upper"),
+                EncodedSymbol("note_4", "B5", "_", "_", "slurStop", "upper"),
+            ]
+
+        same = tied("B5")
+        self.assertEqual(drop_false_octave_shifts(same), [same[0], same[2]])
+        other = tied("A5")
+        self.assertEqual(drop_false_octave_shifts(other), other)
+
+    def _assert_length(self, target: Fraction, wrong: str, right: str) -> None:
+        for text in (wrong, right):
+            result = repair_length(Measure(_symbols(text)), target)
+            self.assertEqual(result.symbols, _symbols(right))
+
+    def test_swapped_dotted_pair(self) -> None:
+        self._assert_length(
+            Fraction(1, 2),
+            "8F5u(+r16C3l+4C5v 16.E5u)+16C3l( 16E3l- 16G3l) 4E5u+4C5v+4C4l",
+            "16F5u(+r16C3l+4C5v 8.E5u)+16C3l( 16E3l- 16G3l) 4E5u+4C5v+4C4l",
+        )
+
+    def test_missing_dots_of_a_chord(self) -> None:
+        self._assert_length(Fraction(9, 16), "8F4u+8E3l 4.F5u+4.E3l", "8.F4u+8.E3l 4.F5u+4.E3l")
+
+    def test_sextuplet_without_number(self) -> None:
+        self._assert_length(
+            Fraction(1, 2),
+            "4C5u+4C3l 64B4u(+4D3l 64A4u- 32B4u- 32C5u- 32B4u- 32A4u- 16B4u- 16C5u)",
+            "4C5u+4C3l 48B4u(+4D3l 48A4u- 48B4u- 48C5u- 48B4u- 48A4u- 16B4u- 16C5u)",
+        )
+
+    def test_ambiguous_measure_stays(self) -> None:
+        text = "4C5u 4D5u 8E5u"
+        result = repair_length(Measure(_symbols(text)), Fraction(1, 2))
+        self.assertEqual(result.symbols, _symbols(text))
+
+    def test_music_without_usual_length_stays(self) -> None:
+        text = "8F4u+8E3l 4.F5u+4.E3l | 4F5u | 2F5u | 4.F5u |"
+        self.assertEqual(repair_measures(_symbols(text)), _symbols(text))
+
+
+if __name__ == "__main__":
+    unittest.main()

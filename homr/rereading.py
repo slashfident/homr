@@ -51,6 +51,9 @@ _DISAGREEMENT = 2.0
 # A measure is only replaced if another reading is better by this much
 _MARGIN = 1.0
 
+_DOUBTFUL_MARKS = ("trill", "fermata", "breathMark")
+_MIN_SHARE_OF_MARKS = Fraction(2, 3)
+
 _LETTERS = "CDEFGAB"
 # The diatonic step of the bottom staff line, C0 is 0
 _BOTTOM_LINE = {"clef_G2": 30, "clef_F4": 18, "clef_C3": 24, "clef_C4": 22, "clef_C1": 28}
@@ -300,6 +303,19 @@ def _choose(readings: list[Measure], target: Fraction, heads: dict | None) -> in
     return best if has_improved else 0
 
 
+def _drop_doubtful_marks(articulation: str, votes: list[str], readings: int) -> str:
+    """Fingerings and small notes are easily taken for these marks, so most must agree."""
+    if articulation in (nonote, empty):
+        return articulation
+    needed = max(_MIN_SHARE_OF_MARKS * len(votes), Fraction(readings, 2))
+    kept = [
+        part
+        for part in articulation.split("_")
+        if part not in _DOUBTFUL_MARKS or sum(part in v.split("_") for v in votes) >= needed
+    ]
+    return "_".join(kept) or empty
+
+
 def _vote_on_notes(measure: Measure, readings: list[Measure]) -> list[EncodedSymbol]:
     """
     Takes the accidental and the articulation of every note from the majority and drops
@@ -328,8 +344,10 @@ def _vote_on_notes(measure: Measure, readings: list[Measure]) -> list[EncodedSym
                 continue
             changed = copy.copy(symbol)
             changed.lift = str(_majority((s.lift for s in same), symbol.lift))
-            changed.articulation = str(
-                _majority((s.articulation for s in same), symbol.articulation)
+            changed.articulation = _drop_doubtful_marks(
+                str(_majority((s.articulation for s in same), symbol.articulation)),
+                [s.articulation for s in same],
+                len(readings),
             )
             replacements[id(symbol)] = changed
     return _replace(measure.symbols, replacements)
