@@ -167,13 +167,21 @@ def _lengthen_last_of_beam(measure: Measure, target: Fraction | None) -> Measure
 
 
 def _add_missing_dot(measure: Measure, target: Fraction) -> Measure | None:
-    for event in _events(measure):
+    events = _events(measure)
+    for event in events:
         is_beamed = event.beam not in (empty, nonote)
         # In a beam a gap can also be a missing note, except for a second dot
         if not event.is_note or (is_beamed and event.symbol.get_duration().dots != 1):
             continue
         rhythm = event.symbol.rhythm + "."
-        if rhythm not in _VALUES:
+        # A rest in the gap can have the position of another voice
+        is_rest_next = any(
+            e.symbol.rhythm.startswith("rest")
+            and e.start == event.end
+            and is_lower_position(e.symbol.position) == is_lower_position(event.symbol.position)
+            for e in events
+        )
+        if rhythm not in _VALUES or is_rest_next:
             continue
         trial = _replace(measure, target, event.symbol, [_with(event.symbol, rhythm)])
         if trial.breaks < measure.breaks and trial.end == measure.end:

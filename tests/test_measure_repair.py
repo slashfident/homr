@@ -113,7 +113,10 @@ class TestMeasureRepair(unittest.TestCase):
         )
 
     def test_wrong_values_of_runs_in_two_voices(self) -> None:
-        right = "8D4v+16C5u( 16D5u- 8E4v+16E5u- 16F5u) 24B2l(+4G4v+4C5u 24C3l- 24B2l- 24C3l- 24B2l- 24C3l)"
+        right = (
+            "8D4v+16C5u( 16D5u- 8E4v+16E5u- 16F5u) "
+            "24B2l(+4G4v+4C5u 24C3l- 24B2l- 24C3l- 24B2l- 24C3l)"
+        )
         for wrong in (
             right.replace("16", "32"),
             right.replace("16", "32").replace("24", "16"),
