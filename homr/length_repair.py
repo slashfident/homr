@@ -1,0 +1,147 @@
+"""
+Repairs measures of the wrong length by a single change.
+
+If one change (another value of a note or chord, swapped values in a beam of
+two notes or a triplet) gives the measure its right length and all voices carry on without
+a gap, then it's likely what is printed. If several different changes do, nothing is changed.
+"""
+
+import copy
+from collections.abc import Iterator
+from fractions import Fraction
+
+from homr.music_xml.tokens import end_of, length
+from homr.rereading import Measure, fit_measure
+from homr.transformer.vocabulary import (
+    EncodedSymbol,
+    Vocabulary,
+    empty,
+    nonote,
+    split_slur_and_beam,
+)
+
+# A shorter measure can be a part of one
+_MAX_MISSING = Fraction(1, 16)
+# A voice which starts late or ends early
+_MAX_BREAKS = 1
+_SEXTUPLET = 6
+_MAX_IN_SEXTUPLET = Fraction(1, 32)
+_VALUES = Vocabulary().rhythm
+
+Changes = dict[int, str]  # The new rhythm by the id of a symbol
+
+
+def _other_values(value: str) -> list[str]:
+    """The values which are easily mixed up with this one, e.g. note_8 and note_8."""
+    kind, number = value.rstrip(".").split("_")
+    dots = "." if value.endswith(".") else ""
+    if not number.isdigit() or int(number) == 0:
+        return []
+    candidates = [f"{kind}_{number}" if dots else f"{kind}_{number}."]
+    candidates.append(f"{kind}_{int(number) * 2}{dots}")
+    if int(number) % 2 == 0:
+        candidates.append(f"{kind}_{int(number) // 2}{dots}")
+    return [c for c in candidates if c in _VALUES]
+
+
+def _beam(symbol: EncodedSymbol) -> str:
+    return split_slur_and_beam(symbol.slur)[1]
+
+
+def _changes(measure: Measure) -> Iterator[Changes]:
+    voices: dict[str, list[list[EncodedSymbol]]] = {}
+    for group in measure.groups:
+        timed = group.timed()
+        for value in {s.rhythm for s in timed}:
+            same = [s for s in timed if s.rhythm == value]
+            choices = [same] if len(same) == 1 else [same, *([s] for s in same)]
+            for symbols in choices:
+                for other in _other_values(value):
+                    yield {id(s): other for s in symbols}
+        for position in {s.position for s in timed}:
+            voices.setdefault(position, []).append([s for s in timed if s.position == position])
+    for chords in voices.values():
+        for first, second in zip(chords, chords[1:], strict=False):
+            if _beam(first[0]) == "beamStart" and _beam(second[0]) == "beamStop":
+                yield from _swap(first, second)
+
+
+def _swap(first: list[EncodedSymbol], second: list[EncodedSymbol]) -> Iterator[Changes]:
+    """The short note of a dotted pair can come first or last."""
+    short = second[0].rhythm.rstrip(".")
+    long = first[0].rhythm.rstrip(".")
+    if short != long:
+        for value in (long, long + "."):
+            yield {**{id(s): short for s in first}, **{id(s): value for s in second}}
+
+
+def _beams(measure: Measure) -> Iterator[list[list[EncodedSymbol]]]:
+    """The chords of every beam."""
+    open_beams: dict[str, list[list[EncodedSymbol]]] = {}
+    for group in measure.groups:
+        for position in {s.position for s in group.timed()}:
+            chord = [s for s in group.timed() if s.position == position]
+            if _beam(chord[0]) == "beamStart":
+                open_beams[position] = [chord]
+            elif position in open_beams and _is_beamed(chord):
+                open_beams[position].append(chord)
+                if _beam(chord[0]) == "beamStop":
+                    yield open_beams.pop(position)
+            else:
+                open_beams.pop(position, None)
+
+
+def _with_sextuplet(measure: Measure) -> Iterator[Changes]:
+    """
+    The number of a sextuplet of 48ths is often left out. The other notes of its beam fill
+    the rest of the quarter.
+    """
+    for beam in _beams(measure):
+        others = len(beam) - _SEXTUPLET
+        if others < 1 or any(length(c[0]) > _MAX_IN_SEXTUPLET for c in beam[:_SEXTUPLET]):
+            continue
+        rest = f"note_{8 * others}"
+        if rest in _VALUES:
+            changes = {id(s): "note_48" for chord in beam[:_SEXTUPLET] for s in chord}
+            yield {**changes, **{id(s): rest for chord in beam[_SEXTUPLET:] for s in chord}}
+
+
+def _is_beamed(chord: list[EncodedSymbol]) -> bool:
+    return all(s.rhythm.startswith("note") and _beam(s) not in (empty, nonote) for s in chord)
+
+
+def _apply(measure: Measure, changes: Changes) -> Measure:
+    symbols = []
+    for symbol in measure.symbols:
+        value = changes.get(id(symbol))
+        if value is None:
+            symbols.append(symbol)
+            continue
+        changed = copy.copy(symbol)
+        changed.rhythm = value
+        changed._duration = None
+        symbols.append(changed)
+    return Measure(symbols, measure.clefs)
+
+
+def repair_length(measure: Measure, target: Fraction) -> Measure:
+    measure = fit_measure(measure, target)
+    end = end_of(measure.groups, target)
+    if end == target or end < target - _MAX_MISSING:
+        return measure
+    for candidates in (_with_sextuplet(measure), _changes(measure)):
+        results: dict[tuple, Measure] = {}
+        for changes in candidates:
+            trial = fit_measure(_apply(measure, changes), target)
+            if trial.end == target and trial.breaks <= _MAX_BREAKS:
+                notes = sorted(
+                    (g.start, s.position, s.pitch, s.rhythm)
+                    for g in trial.groups
+                    for s in g.timed()
+                )
+                results.setdefault((trial.breaks, *notes), trial)
+        if results:
+            fewest = min(key[0] for key in results)
+            best = [m for key, m in results.items() if key[0] == fewest]
+            return best[0] if len(best) == 1 else measure
+    return measure

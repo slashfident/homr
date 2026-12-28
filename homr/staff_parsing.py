@@ -7,8 +7,8 @@ import numpy as np
 
 from homr import constants
 from homr.debug import Debug
-from homr.false_triplets import remove_false_triplets
 from homr.image_utils import crop_image_and_return_new_top
+from homr.measure_repair import repair_measures
 from homr.model import MultiStaff, Staff
 from homr.number_recognition import read_numbers
 from homr.point_mapping import PointMapping, chain, identity, undo_crop, undo_resize
@@ -383,7 +383,8 @@ def _measure_rests_like(
 
 
 def _clean_up_voice(symbols: list[EncodedSymbol]) -> list[EncodedSymbol]:
-    return restore_unmarked_triplets(remove_false_triplets(remove_duplicated_symbols(symbols)))
+    symbols = repair_measures(remove_duplicated_symbols(symbols))
+    return restore_unmarked_triplets(symbols)
 
 
 def parse_staffs(

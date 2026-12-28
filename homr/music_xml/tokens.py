@@ -128,7 +128,7 @@ def _set_start_times_by_voice(measure: list[SymbolChord]) -> None:
             group.start = following
 
 
-def _end_of(groups: list[SymbolChord], measure_length: Fraction) -> Fraction:
+def end_of(groups: list[SymbolChord], measure_length: Fraction) -> Fraction:
     """The end of a measure. A rest which is longer than the meter only fills the measure."""
     return max(
         (
@@ -164,14 +164,14 @@ def fit_overfull_measures(
             continue
         measure = groups[first : index + 1]
         first = index + 1
-        if _end_of(measure, measure_length) <= measure_length:
+        if end_of(measure, measure_length) <= measure_length:
             continue
         starts = [g.start for g in measure]
         _set_start_times(measure, wait_for_voices=False)
-        if _end_of(measure, measure_length) == measure_length:
+        if end_of(measure, measure_length) == measure_length:
             continue
         _set_start_times_by_voice(measure)
-        if _end_of(measure, measure_length) == measure_length:
+        if end_of(measure, measure_length) == measure_length:
             continue
         for g, start in zip(measure, starts, strict=True):
             g.start = start

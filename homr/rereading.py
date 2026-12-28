@@ -21,7 +21,13 @@ import cv2
 import numpy as np
 
 from homr.model import BarLine, Staff
-from homr.music_xml.tokens import SymbolChord, group_into_chords, is_timed, length
+from homr.music_xml.tokens import (
+    SymbolChord,
+    fit_overfull_measures,
+    group_into_chords,
+    is_timed,
+    length,
+)
 from homr.simple_logging import eprint
 from homr.transformer.vocabulary import EncodedSymbol, empty, is_lower_position, nonote
 from homr.type_definitions import NDArray
@@ -127,6 +133,14 @@ def split_into_measures(symbols: list[EncodedSymbol]) -> list[Measure]:
         else:
             measures[-1].symbols.extend(current.symbols)
     return measures
+
+
+def fit_measure(measure: Measure, target: Fraction | None) -> Measure:
+    """The export moves the notes of a measure which is too long, so do it here as well."""
+    fitted = Measure(measure.symbols, measure.clefs)
+    if target is not None:
+        fit_overfull_measures(fitted.groups, target, [])
+    return fitted
 
 
 def leading_key(symbols: list[EncodedSymbol]) -> str | None:

@@ -1,0 +1,248 @@
+"""
+Uses the beams to repair notes which don't fit to them.
+
+The transformer reads the beam of every note. A beam which continues or ends without a
+start tells that the note which starts it is missing or was read as an unbeamed quarter,
+and the last note of a beam which leaves a gap has the wrong value. Every repair is only
+taken if the beams, and the voices of the measure, fit better with it.
+"""
+
+import copy
+from dataclasses import dataclass
+from fractions import Fraction
+from itertools import groupby
+
+from homr.music_xml.tokens import is_timed, length
+from homr.rereading import Measure, fit_measure
+from homr.transformer.vocabulary import (
+    EncodedSymbol,
+    empty,
+    is_lower_position,
+    nonote,
+    split_slur_and_beam,
+)
+
+
+@dataclass
+class _Event:
+    """A note or rest and where it starts, both notes of a chord are events"""
+
+    symbol: EncodedSymbol
+    start: Fraction
+
+    @property
+    def end(self) -> Fraction:
+        return self.start + length(self.symbol)
+
+    @property
+    def beam(self) -> str:
+        return split_slur_and_beam(self.symbol.slur)[1]
+
+    @property
+    def is_note(self) -> bool:
+        return self.symbol.rhythm.startswith("note") and self.symbol.pitch not in (nonote, empty)
+
+
+def _events(measure: Measure) -> list[_Event]:
+    return [_Event(s, g.start) for g in measure.groups for s in g.timed()]
+
+
+def _beams_without_start(events: list[_Event]) -> list[_Event]:
+    """
+    The first notes of beams whose start is missing. A beam can go on in another position,
+    also on the other staff, if it doesn't go on in its own.
+    """
+    result = []
+    open_beams: dict[str, Fraction] = {}  # The end of the last note by position
+    for start, group in groupby(events, key=lambda e: e.start):
+        beamed = [e for e in group if e.is_note and e.beam not in (empty, nonote)]
+        starts = [e for e in beamed if e.beam == "beamStart"]
+        others = [e for e in beamed if e.beam != "beamStart"]
+        own = [e for e in others if e.symbol.position in open_beams]
+        moved = [e for e in others if e.symbol.position not in open_beams]
+        for event in own:
+            if event.beam == "beamStop":
+                open_beams.pop(event.symbol.position, None)
+            else:
+                open_beams[event.symbol.position] = event.end
+        own_positions = {e.symbol.position for e in own}
+        for event in moved:
+            position = event.symbol.position
+            free = [p for p, end in open_beams.items() if end == start and p not in own_positions]
+            free.sort(key=lambda p: is_lower_position(p) != is_lower_position(position))
+            if free:
+                del open_beams[free[0]]
+            else:
+                result.append(event)
+            if event.beam != "beamStop":
+                open_beams[position] = event.end
+                own_positions.add(position)
+        for event in starts:
+            open_beams[event.symbol.position] = event.end
+    return result
+
+
+def _with(symbol: EncodedSymbol, rhythm: str, beam: str | None = None) -> EncodedSymbol:
+    result = copy.copy(symbol)
+    result.rhythm = rhythm
+    result._duration = None
+    if beam is not None:
+        slur, _ = split_slur_and_beam(symbol.slur)
+        result.slur = beam if slur in (empty, nonote) else f"{beam}_{slur}"
+    return result
+
+
+def _replace(
+    measure: Measure, target: Fraction | None, old: EncodedSymbol, new: list[EncodedSymbol]
+) -> Measure:
+    symbols: list[EncodedSymbol] = []
+    for symbol in measure.symbols:
+        symbols.extend(new if symbol is old else [symbol])
+    return fit_measure(Measure(symbols, measure.clefs), target)
+
+
+def _shorten_quarter(measure: Measure, target: Fraction | None) -> Measure | None:
+    """A quarter which sounds into a beam without a start is the start of that beam."""
+    events = _events(measure)
+    for first in _beams_without_start(events):
+        value = length(first.symbol)
+        for event in events:
+            if not event.is_note or event.symbol.rhythm != "note_4":
+                continue
+            same_position = event.symbol.position == first.symbol.position
+            crosses = is_lower_position(event.symbol.position) != is_lower_position(
+                first.symbol.position
+            )
+            if same_position and any(
+                e.symbol.position == event.symbol.position and event.start < e.start < first.start
+                for e in events
+            ):
+                continue
+            # The notes of a position wait for each other
+            waits = same_position and first.start == event.end
+            if not waits and not (
+                (same_position or crosses) and first.start == event.start + value
+            ):
+                continue
+            trial = _replace(
+                measure,
+                target,
+                event.symbol,
+                [_with(event.symbol, first.symbol.rhythm, "beamStart")],
+            )
+            is_better = len(_beams_without_start(_events(trial))) < len(
+                _beams_without_start(events)
+            )
+            if waits:
+                is_better = is_better and trial.end == target != measure.end
+            elif trial.end != measure.end:
+                continue
+            if is_better:
+                return trial
+    return None
+
+
+def _lengthen_last_of_beam(measure: Measure, target: Fraction | None) -> Measure | None:
+    """The last note of a beam of equal notes isn't half as long if that leaves a gap."""
+    before: dict[str, _Event] = {}
+    for event in _events(measure):
+        position = event.symbol.position
+        previous = before.get(position)
+        before[position] = event
+        if not event.is_note or event.beam != "beamStop" or previous is None:
+            continue
+        if previous.beam != "beamContinue" or length(previous.symbol) != 2 * length(event.symbol):
+            continue
+        trial = _replace(
+            measure, target, event.symbol, [_with(event.symbol, previous.symbol.rhythm)]
+        )
+        if trial.breaks < measure.breaks and trial.end == measure.end:
+            return trial
+    return None
+
+
+def _add_shared_note(measure: Measure, target: Fraction | None) -> Measure | None:
+    """
+    Two voices of a staff can share a notehead. If only one of them has it, the beam of the
+    other one has no start and there is a gap before it.
+    """
+    events = _events(measure)
+    for first in _beams_without_start(events):
+        position = first.symbol.position
+        start = first.start - length(first.symbol)
+        own_end = max(
+            (e.end for e in events if e.symbol.position == position and e.start < first.start),
+            default=None,
+        )
+        if own_end != start:
+            continue
+        for event in events:
+            is_shared = (
+                event.is_note
+                and event.start == start
+                and event.symbol.position != position
+                and is_lower_position(event.symbol.position) == is_lower_position(position)
+                and event.symbol.rhythm == first.symbol.rhythm
+            )
+            if not is_shared:
+                continue
+            shared = _with(event.symbol, event.symbol.rhythm)
+            shared.position = position
+            shared.slur = "beamStart"
+            shared.articulation = empty
+            trial = _replace(
+                measure, target, event.symbol, [event.symbol, EncodedSymbol("chord"), shared]
+            )
+            if trial.breaks < measure.breaks and trial.end == measure.end:
+                return trial
+    return None
+
+
+def drop_false_octave_shifts(symbols: list[EncodedSymbol]) -> list[EncodedSymbol]:
+    """
+    A tie can't lead into an octave line: the notes would be on the same line of the staff
+    but sound an octave apart.
+    """
+    result: list[EncodedSymbol] = []
+    for index, symbol in enumerate(symbols):
+        if symbol.rhythm.startswith("octaveShift_"):
+            is_same = _is_tied_across(symbols, index)
+            if is_same:
+                if result and result[-1].rhythm == "chord":
+                    result.pop()
+                continue
+        result.append(symbol)
+    return result
+
+
+def _is_tied_across(symbols: list[EncodedSymbol], index: int) -> bool:
+    is_lower = is_lower_position(symbols[index].position)
+    before = next(
+        (s for s in reversed(symbols[:index]) if is_timed(s) and _on_staff(s, is_lower)), None
+    )
+    after = next((s for s in symbols[index + 1 :] if is_timed(s) and _on_staff(s, is_lower)), None)
+    return (
+        before is not None
+        and after is not None
+        and before.pitch == after.pitch
+        and before.pitch not in (nonote, empty)
+        and "slurStart" in before.slur
+        and "slurStop" in after.slur
+    )
+
+
+def _on_staff(symbol: EncodedSymbol, is_lower: bool) -> bool:
+    return is_lower_position(symbol.position) == is_lower
+
+
+def repair_with_beams(measure: Measure, target: Fraction | None) -> Measure:
+    """target is the usual length of the measures, if it's known"""
+    repaired: Measure | None = fit_measure(measure, target)
+    while repaired is not None:
+        measure = repaired
+        repaired = (
+            _shorten_quarter(measure, target)
+            or _lengthen_last_of_beam(measure, target)
+            or _add_shared_note(measure, target)
+        )
+    return measure

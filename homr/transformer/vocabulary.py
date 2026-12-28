@@ -648,9 +648,38 @@ def _remove_redudant_clefs_keys_and_time_signatures(
     return result_chords
 
 
+_OTHER_VOICE = {"upper": "upper2", "upper2": "upper", "lower": "lower2", "lower2": "lower"}
+
+
+def _separate_shared_noteheads(chord: list[EncodedSymbol]) -> list[EncodedSymbol]:
+    """
+    A pitch which a position has twice, once in a beam and once as a longer note without a
+    beam, is a notehead which two voices share. The longer one belongs to the other voice.
+    """
+    result = list(chord)
+    positions = {s.position for s in chord}
+    for i, symbol in enumerate(chord):
+        other_voice = _OTHER_VOICE.get(symbol.position)
+        if other_voice is None or other_voice in positions or symbol.pitch in (nonote, empty):
+            continue
+        if split_slur_and_beam(symbol.slur)[1] not in (nonote, empty):
+            continue
+        value = symbol.get_duration().fraction
+        if any(
+            (s.pitch, s.position) == (symbol.pitch, symbol.position)
+            and split_slur_and_beam(s.slur)[1] not in (nonote, empty)
+            and s.get_duration().fraction < value
+            for s in chord
+        ):
+            result[i] = copy.copy(symbol)
+            result[i].position = other_voice
+    return result
+
+
 def _remove_duplicated_piches(chord: list[EncodedSymbol]) -> list[EncodedSymbol]:
     if len(chord) <= 1 or not chord[0].rhythm.startswith(("note", "rest")):
         return chord
+    chord = _separate_shared_noteheads(chord)
     by_pitch: dict[str, EncodedSymbol] = {}
     order_of_appearance = []
     for symbol in chord:
