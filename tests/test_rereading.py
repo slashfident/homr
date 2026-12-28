@@ -97,6 +97,27 @@ class TestRereading(unittest.TestCase):
             result, _ = combine([_staff(first), single, single], self.staff, FULL)
             self.assertEqual(result, single)
 
+    def test_majority_decides_on_signs(self) -> None:
+        other = _staff(GOOD, GOOD)
+        other[5].rhythm = "doublebarline"
+        first = copy.deepcopy(other)
+        first[5].rhythm = "barline"
+        first.insert(6, EncodedSymbol("timeSignature/8"))
+        first.insert(7, EncodedSymbol("octaveShift_8va", ".", ".", ".", ".", "upper"))
+        result, _ = combine([first, other, other], self.staff, FULL)
+        self.assertEqual(result, other)
+
+    def test_double_barline_of_one_other_reading_is_not_enough(self) -> None:
+        first = _staff(GOOD)
+        other = copy.deepcopy(first)
+        other[-1].rhythm = "doublebarline"
+        result, _ = combine([first, other, first], self.staff, FULL)
+        self.assertEqual(result, first)
+
+    def test_octave_shift_is_suspicious(self) -> None:
+        shift = EncodedSymbol("octaveShift_8va", ".", ".", ".", ".", "upper")
+        self.assertTrue(is_suspicious(_staff([shift, *GOOD]), FULL, "keySignature_0"))
+
     def test_slur_into_replaced_measure_is_kept(self) -> None:
         source = copy.deepcopy(LONG)
         source[0].slur = "beamStart_slurStop"

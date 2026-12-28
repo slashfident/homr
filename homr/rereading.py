@@ -178,6 +178,9 @@ def is_suspicious(symbols: list[EncodedSymbol], typical: Fraction | None, key: s
     """key is the usual key of the part on the page, a different one can be a wrong reading"""
     if leading_key(symbols) != key:
         return True
+    # Rare, and a wrong one moves all notes up to the end of the staff
+    if any(s.rhythm.startswith("octaveShift") for s in symbols):
+        return True
     measures = split_into_measures(symbols)
     targets = _target_lengths([m.end for m in measures], typical)
     return any(
@@ -315,21 +318,52 @@ def _vote_on_notes(measure: Measure, readings: list[Measure]) -> list[EncodedSym
                 _majority((s.articulation for s in same), symbol.articulation)
             )
             replacements[id(symbol)] = changed
+    return _replace(measure.symbols, replacements)
+
+
+def _replace(
+    symbols: list[EncodedSymbol], replacements: dict[int, EncodedSymbol | None]
+) -> list[EncodedSymbol]:
+    """Replaces symbols by their id, None drops them."""
     result: list[EncodedSymbol] = []
-    # The token which joins a dropped first note to its chord has to go with it
+    # The token which joins a dropped first symbol to its chord has to go with it
     skip_chord = False
-    for symbol in measure.symbols:
+    for symbol in symbols:
         if symbol.rhythm == "chord" and skip_chord:
             skip_chord = False
             continue
         replacement = replacements.get(id(symbol), symbol)
         if replacement is not None:
             result.append(replacement)
+            skip_chord = False
         elif result and result[-1].rhythm == "chord":
             result.pop()
         else:
             skip_chord = True
     return result
+
+
+def _vote_on_signs(symbols: list[EncodedSymbol], readings: list[Measure]) -> list[EncodedSymbol]:
+    """
+    Drops time signatures and octave shifts which less than half of the readings have. A
+    double barline or repeat is easily missed but rarely made up, so the first reading or
+    two others are enough for it.
+    """
+    rhythms = [{s.rhythm for s in reading.symbols} for reading in readings]
+    replacements: dict[int, EncodedSymbol | None] = {}
+    for symbol in symbols:
+        if symbol.rhythm.startswith(("timeSignature", "octaveShift")):
+            if 2 * sum(symbol.rhythm in r for r in rhythms) < len(readings):
+                replacements[id(symbol)] = None
+    barlines = [r.symbols[-1].rhythm for r in readings if _is_barline(r.symbols[-1])]
+    if barlines and symbols and _is_barline(symbols[-1]):
+        special = Counter(b for b in barlines if b != "barline").most_common(1)
+        barline = copy.copy(symbols[-1])
+        barline.rhythm = barlines[0]
+        if barlines[0] == "barline" and special and special[0][1] > 1:
+            barline.rhythm = special[0][0]
+        replacements[id(symbols[-1])] = barline
+    return _replace(symbols, replacements)
 
 
 def _keep_incoming_slurs(source: Measure, chosen: Measure) -> None:
@@ -381,7 +415,7 @@ def combine(
         same = sum(_count_differences(measure, c) == 0 for c in candidates)
         is_clear = measure.breaks < _SUSPICIOUS_BREAKS or 2 * same > len(candidates)
         makes_sense = makes_sense and measure.end == target and is_clear
-        result.extend(_vote_on_notes(measure, candidates))
+        result.extend(_vote_on_signs(_vote_on_notes(measure, candidates), candidates))
         previous = chosen
     return result, makes_sense
 
