@@ -98,7 +98,7 @@ def _with_sextuplet(measure: Measure) -> Iterator[Changes]:
     """
     for beam in _beams(measure):
         others = len(beam) - _SEXTUPLET
-        if others < 1 or any(length(c[0]) > _MAX_IN_SEXTUPLET for c in beam[:_SEXTUPLET]):
+        if others not in (2, 4) or any(length(c[0]) > _MAX_IN_SEXTUPLET for c in beam[:_SEXTUPLET]):
             continue
         rest = f"note_{8 * others}"
         if rest in _VALUES:
@@ -124,10 +124,21 @@ def _apply(measure: Measure, changes: Changes) -> Measure:
     return Measure(symbols, measure.clefs)
 
 
+def _fill_gap_with_sextuplet(measure: Measure, target: Fraction) -> Measure:
+    """Notes of a sextuplet which were read as 64ths leave a gap at the end of their beam."""
+    for changes in _with_sextuplet(measure):
+        trial = fit_measure(_apply(measure, changes), target)
+        if trial.end == target and trial.breaks < measure.breaks:
+            return trial
+    return measure
+
+
 def repair_length(measure: Measure, target: Fraction) -> Measure:
     measure = fit_measure(measure, target)
     end = end_of(measure.groups, target)
-    if end == target or end < target - _MAX_MISSING:
+    if end == target:
+        return _fill_gap_with_sextuplet(measure, target)
+    if end < target - _MAX_MISSING:
         return measure
     for candidates in (_with_sextuplet(measure), _changes(measure)):
         results: dict[tuple, Measure] = {}

@@ -8,6 +8,7 @@ taken if the beams, and the voices of the measure, fit better with it.
 """
 
 import copy
+from collections.abc import Iterable
 from dataclasses import dataclass
 from fractions import Fraction
 from itertools import groupby
@@ -15,6 +16,7 @@ from itertools import groupby
 from homr.music_xml.tokens import is_timed, length
 from homr.rereading import Measure, fit_measure
 from homr.transformer.vocabulary import (
+    OCTAVE_SHIFT_STOP,
     EncodedSymbol,
     empty,
     is_lower_position,
@@ -161,6 +163,21 @@ def _lengthen_last_of_beam(measure: Measure, target: Fraction | None) -> Measure
     return None
 
 
+def _dot_last_of_beam(measure: Measure, target: Fraction | None) -> Measure | None:
+    """A second dot is easily missed. It fits if the voice has a gap of its length."""
+    for event in _events(measure):
+        if not event.is_note or event.beam != "beamStop":
+            continue
+        if event.symbol.get_duration().dots != 1:
+            continue
+        trial = _replace(
+            measure, target, event.symbol, [_with(event.symbol, event.symbol.rhythm + ".")]
+        )
+        if trial.breaks < measure.breaks and trial.end == measure.end:
+            return trial
+    return None
+
+
 def _add_shared_note(measure: Measure, target: Fraction | None) -> Measure | None:
     """
     Two voices of a staff can share a notehead. If only one of them has it, the beam of the
@@ -200,35 +217,66 @@ def _add_shared_note(measure: Measure, target: Fraction | None) -> Measure | Non
 
 def drop_false_octave_shifts(symbols: list[EncodedSymbol]) -> list[EncodedSymbol]:
     """
-    A tie can't lead into an octave line: the notes would be on the same line of the staff
-    but sound an octave apart.
+    A tie can't lead into or out of an octave line: the notes would be on the same line of
+    the staff but sound an octave apart.
     """
-    result: list[EncodedSymbol] = []
+    dropped: set[int] = set()
     for index, symbol in enumerate(symbols):
         if symbol.rhythm.startswith("octaveShift_"):
-            is_same = _is_tied_across(symbols, index)
-            if is_same:
-                if result and result[-1].rhythm == "chord":
-                    result.pop()
-                continue
-        result.append(symbol)
+            is_lower = is_lower_position(symbol.position)
+            end = _end_of_octave_shift(symbols, index, is_lower)
+            if any(_is_tied_across(symbols, i, is_lower) for i in (index, end)):
+                dropped |= {index, end}
+    result: list[EncodedSymbol] = []
+    skip_chord = False
+    for index, symbol in enumerate(symbols):
+        if index in dropped and symbol.rhythm.startswith("octaveShift"):
+            # The token which joins it to its neighbor has to go with it
+            if result and result[-1].rhythm == "chord":
+                result.pop()
+            else:
+                skip_chord = True
+        elif not (symbol.rhythm == "chord" and skip_chord):
+            result.append(symbol)
+            skip_chord = False
+        else:
+            skip_chord = False
     return result
 
 
-def _is_tied_across(symbols: list[EncodedSymbol], index: int) -> bool:
-    is_lower = is_lower_position(symbols[index].position)
-    before = next(
-        (s for s in reversed(symbols[:index]) if is_timed(s) and _on_staff(s, is_lower)), None
+def _end_of_octave_shift(symbols: list[EncodedSymbol], start: int, is_lower: bool) -> int:
+    """The index of its stop or of the end of the staff."""
+    for index in range(start + 1, len(symbols)):
+        symbol = symbols[index]
+        is_stop = symbol.rhythm == OCTAVE_SHIFT_STOP and _on_staff(symbol, is_lower)
+        if is_stop or symbol.rhythm == "newline":
+            return index
+    return len(symbols) - 1
+
+
+def _is_tied_across(symbols: list[EncodedSymbol], index: int, is_lower: bool) -> bool:
+    before = _next_chords(reversed(symbols[:index]), is_lower)
+    after = _next_chords(symbols[index + 1 :], is_lower)
+    return any(
+        first.pitch == second.pitch
+        and "slurStart" in first.slur
+        and "slurStop" in second.slur
+        and first.pitch not in (nonote, empty)
+        for position, first in before.items()
+        for second in [after.get(position)]
+        if second is not None
     )
-    after = next((s for s in symbols[index + 1 :] if is_timed(s) and _on_staff(s, is_lower)), None)
-    return (
-        before is not None
-        and after is not None
-        and before.pitch == after.pitch
-        and before.pitch not in (nonote, empty)
-        and "slurStart" in before.slur
-        and "slurStop" in after.slur
-    )
+
+
+def _next_chords(symbols: Iterable[EncodedSymbol], is_lower: bool) -> dict[str, EncodedSymbol]:
+    """The next symbol of every voice of a staff."""
+    result: dict[str, EncodedSymbol] = {}
+    for symbol in symbols:
+        if is_timed(symbol) and _on_staff(symbol, is_lower):
+            result.setdefault(symbol.position, symbol)
+        elif "barline" in symbol.rhythm and result:
+            break
+    return result
 
 
 def _on_staff(symbol: EncodedSymbol, is_lower: bool) -> bool:
@@ -243,6 +291,7 @@ def repair_with_beams(measure: Measure, target: Fraction | None) -> Measure:
         repaired = (
             _shorten_quarter(measure, target)
             or _lengthen_last_of_beam(measure, target)
+            or _dot_last_of_beam(measure, target)
             or _add_shared_note(measure, target)
         )
     return measure
