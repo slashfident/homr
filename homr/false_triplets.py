@@ -4,10 +4,12 @@ Plays notes at their plain value which were read as a triplet by mistake.
 The transformer sometimes takes a fingering 3 for a triplet, e.g. in three eighths of a 12/8
 measure. The triplet is shorter than the notes, so the voice stops before its next note. If
 that gap closes with the plain values and the measure keeps its length, it wasn't a triplet.
+The same goes for a measure which only has its usual length with the plain values.
 """
 
 from fractions import Fraction
 
+from homr.beam_repair import add_missing_dots
 from homr.music_xml.tokens import is_timed
 from homr.rereading import Measure, fit_measure
 from homr.transformer.vocabulary import EncodedSymbol
@@ -32,6 +34,11 @@ def _runs_of_triplets(measure: Measure) -> list[set[int]]:
     return [run for run in runs if run]
 
 
+def _count_breaks(measure: Measure, target: Fraction | None) -> int:
+    """Without those which a missing dot explains"""
+    return (measure if target is None else add_missing_dots(measure, target)).breaks
+
+
 def remove_false_triplets(measure: Measure, target: Fraction | None) -> Measure:
     """target is the usual length of the measures, if it's known"""
     measure = fit_measure(measure, target)
@@ -46,6 +53,10 @@ def remove_false_triplets(measure: Measure, target: Fraction | None) -> Measure:
             ),
             target,
         )
-        if trial.breaks < measure.breaks and trial.end == measure.end:
+        closes_gap = (
+            _count_breaks(trial, target) < _count_breaks(measure, target)
+            and trial.end == measure.end
+        )
+        if closes_gap or measure.end != target == trial.end:
             measure = trial
     return measure

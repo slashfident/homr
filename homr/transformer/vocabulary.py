@@ -776,16 +776,31 @@ def _remove_tuplets(measure: list[list[EncodedSymbol]]) -> list[list[EncodedSymb
     return [[symbol.remove_tuplet() for symbol in chord] for chord in measure]
 
 
+def _has_only_complete_tuplets(measure: list[list[EncodedSymbol]]) -> bool:
+    """Whether the tuplets which follow each other in a position add up to a plain value."""
+    open_tuplets: dict[str, Fraction] = {}
+    for chord in measure:
+        for symbol in {s.position: s for s in chord}.values():
+            if not symbol.rhythm.startswith(("note", "rest")):
+                continue
+            total = open_tuplets.pop(symbol.position, Fraction(0))
+            if symbol.get_duration().actual_notes != 1:
+                open_tuplets[symbol.position] = total + symbol.get_duration().fraction
+            elif total.denominator & (total.denominator - 1):
+                return False
+    return not any(t.denominator & (t.denominator - 1) for t in open_tuplets.values())
+
+
 def _fix_over_eager_tuplets(chords: list[list[EncodedSymbol]]) -> list[list[EncodedSymbol]]:
     """
-    The transformer tends to add too many tuplets, so we remove them
+    The transformer tends to add too many tuplets, so we remove incomplete ones
     based on the length of a measurement.
     """
     measures = _group_into_measures(chords)
     mean = _get_typical_duration_of_measures(measures)
     result = []
     for i, measure in enumerate(measures):
-        if _get_duration_of_measure(measure) < mean:
+        if _get_duration_of_measure(measure) < mean and not _has_only_complete_tuplets(measure):
             eprint("Removing tuplets from measure #", i + 1)
             result.append(_remove_tuplets(measure))
         else:
