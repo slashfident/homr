@@ -53,6 +53,19 @@ def test_double_barline_within_a_measure() -> None:
     assert barline.findtext("bar-style") == "light-light"
 
 
+def test_note_held_across_the_double_barline() -> None:
+    first = (
+        "note_4 C5 _ _ _ upper&note_4 F4 _ _ _ upper2\n"
+        "note_4 C5 _ _ _ upper&note_2 F4 _ _ _ upper2\n"
+    )
+    second = "note_4 C5 _ _ _ upper\nnote_4 C5 _ _ _ upper&note_4 E4 _ _ _ upper2\n"
+    measures = generate(HEAD + FULL + BAR + first + "doublebarline\n" + second + BAR)[0]
+    assert len(measures) == 2
+    # Without the double barline the measures stay apart
+    measures = generate(HEAD + FULL + BAR + first + BAR + "newline\n" + second + BAR)[0]
+    assert len(measures) == 3
+
+
 def test_ties_and_accidentals_hold_across_the_joint() -> None:
     first = "note_2 F4 # _ slurStart upper\n"
     second = "note_4 F4 # _ slurStop upper\nnote_4 F4 # _ _ upper\n"

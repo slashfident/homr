@@ -21,8 +21,10 @@ _MIN_SIGN_WIDTH = 1.1  # "tr" and the wave of a mordent are wider than a digit
 _MAX_SIGN = 4.0
 _DIGIT_WIDTH = (0.3, 1.5)
 _DIGIT_HEIGHT = (0.9, 2.2)
-_MIN_SIGN_HEIGHT = 0.4  # lower than that it is a tenuto
+_MIN_SIGN_HEIGHT = 0.6  # lower than that it is a tenuto
 _LETTER_GAP = 0.2
+_MIN_SIGN_INK = 0.3  # part of its box, a slur has less
+_BREAK = 0.3  # between the pieces of a digit with thin lines
 _MARK = "trill"
 
 
@@ -62,20 +64,45 @@ def is_only_digit(ink: NDArray, staff: Staff, center: tuple[float, float], accen
     digits: list[tuple[int, int, int, int]] = []
     signs = 0
     marks: list[tuple[int, int, int, int]] = []
-    for left, top, width, height, _ in stats[1:]:
+    for left, top, width, height, area in stats[1:]:
         dx = max(left - x, x - (left + width), 0) / unit
         dy = max(top - y, y - (top + height), 0) / unit
         if dx > _REACH_X or dy > _REACH_Y:
             continue
         marks.append((left, top, width, height))
         w, h = width / unit, height / unit
-        is_digit = _DIGIT_WIDTH[0] <= w <= min(h, _DIGIT_WIDTH[1])
-        if is_digit and _DIGIT_HEIGHT[0] <= h <= _DIGIT_HEIGHT[1]:
+        if _is_digit(w, h):
             digits.append((left, top, width, height))
+        elif area < _MIN_SIGN_INK * width * height:
+            continue
         elif _MIN_SIGN_WIDTH < w < _MAX_SIGN and _MIN_SIGN_HEIGHT <= h < min(w, _DIGIT_HEIGHT[1]):
             signs += 1
     is_word = any(_are_letters(a, b, unit) for a, b in product(digits, marks))
-    return len(digits) > 0 and not is_word and signs <= accent
+    has_digit = len(digits) > 0 or any(_are_pieces(a, b, unit) for a, b in product(marks, marks))
+    return has_digit and not is_word and signs <= accent
+
+
+def _is_digit(width: float, height: float) -> bool:
+    is_narrow = _DIGIT_WIDTH[0] <= width <= min(height, _DIGIT_WIDTH[1])
+    return is_narrow and _DIGIT_HEIGHT[0] <= height <= _DIGIT_HEIGHT[1]
+
+
+def _are_pieces(
+    upper: tuple[int, int, int, int], lower: tuple[int, int, int, int], unit: float
+) -> bool:
+    """
+    Whether a digit is printed so thin that it falls into two pieces, both too low and too
+    narrow for a notehead.
+    """
+    if max(upper[2], lower[2]) > unit or max(upper[3], lower[3]) >= _DIGIT_HEIGHT[0] * unit:
+        return False
+    if min(upper[3], lower[3]) <= _BREAK * unit:
+        return False  # a dot
+    if lower[1] - upper[1] <= _BREAK * unit or lower[1] - upper[1] - upper[3] > _BREAK * unit:
+        return False  # next to each other or apart
+    left = min(upper[0], lower[0])
+    width = max(upper[0] + upper[2], lower[0] + lower[2]) - left
+    return _is_digit(width / unit, (lower[1] + lower[3] - upper[1]) / unit)
 
 
 def _are_letters(
