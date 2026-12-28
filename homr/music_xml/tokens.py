@@ -71,11 +71,11 @@ def group_into_chords(voice: list[EncodedSymbol]) -> list[SymbolChord]:
     return groups
 
 
-def _set_start_times(groups: list[SymbolChord]) -> None:
+def _set_start_times(groups: list[SymbolChord], wait_for_voices: bool = True) -> None:
     """
     Tokens say which notes start together, not when. A group starts when the earliest
     still-sounding note ends (that is how training data is grouped), but not before the
-    earlier notes of its own positions (voices) have ended.
+    earlier notes of its own positions (voices) have ended, if wait_for_voices is set.
     """
     time = Fraction(0)
     sounding: list[Fraction] = []
@@ -87,7 +87,8 @@ def _set_start_times(groups: list[SymbolChord]) -> None:
             continue
         timed = group.timed() if group.is_notes() else []
         free = max((voice_free.get(s.position, Fraction(0)) for s in timed), default=Fraction(0))
-        time = max(time, free)
+        if wait_for_voices:
+            time = max(time, free)
         sounding = [end for end in sounding if end > time]
         group.start = time
         if not timed:
@@ -98,6 +99,82 @@ def _set_start_times(groups: list[SymbolChord]) -> None:
         sounding.extend(time + length(s) for s in timed)
         time = min(sounding)
         sounding = [end for end in sounding if end > time]
+
+
+def _set_start_times_by_voice(measure: list[SymbolChord]) -> None:
+    """
+    Every position (voice) carries on where its previous note ended, in the order of the
+    tokens. Notes in different groups can start together then, if the token which joins
+    them wasn't read. The first note of a voice starts when another voice moves on.
+    """
+    time = Fraction(0)
+    voice_free: dict[str, Fraction] = {}
+    for group in measure:
+        timed = group.timed() if group.is_notes() else []
+        if not timed:
+            continue
+        own = [voice_free[s.position] for s in timed if s.position in voice_free]
+        others = [end for end in voice_free.values() if end >= time]
+        time = max(time, *own) if own else min(others, default=time)
+        group.start = time
+        for symbol in sorted(timed, key=length, reverse=True):
+            voice_free[symbol.position] = time + length(symbol)
+    # Anything else, e.g. a clef or a grace note, comes right before the next notes
+    following = max(voice_free.values(), default=time)
+    for group in reversed(measure):
+        if group.is_notes() and group.timed():
+            following = group.start
+        else:
+            group.start = following
+
+
+def _end_of(groups: list[SymbolChord], measure_length: Fraction) -> Fraction:
+    """The end of a measure. A rest which is longer than the meter only fills the measure."""
+    return max(
+        (
+            g.start + length(s)
+            for g in groups
+            if g.is_notes()
+            for s in g.timed()
+            if s.rhythm.startswith("note") or length(s) <= measure_length
+        ),
+        default=Fraction(0),
+    )
+
+
+def fit_overfull_measures(
+    groups: list[SymbolChord], measure_length: Fraction, next_lengths: list[Fraction]
+) -> None:
+    """
+    A position can hold two voices for a moment, e.g. an ossia in parentheses, or a
+    note gets the position of another voice. Waiting for the earlier note to end then
+    makes the measure too long. If the measure fits the meter exactly without waiting,
+    the order of the tokens is right and the notes overlap. If it fits when each voice
+    just carries on, notes which start together were not read as one group.
+
+    measure_length is the one before the first time signature, next_lengths has one
+    per time signature.
+    """
+    lengths = iter(next_lengths)
+    first = 0
+    for index, group in enumerate(groups):
+        if group.rhythm.startswith("timeSignature"):
+            measure_length = Fraction(*time_signature_of(group.rhythm, next(lengths)))
+        if not group.is_barline() and index < len(groups) - 1:
+            continue
+        measure = groups[first : index + 1]
+        first = index + 1
+        if _end_of(measure, measure_length) <= measure_length:
+            continue
+        starts = [g.start for g in measure]
+        _set_start_times(measure, wait_for_voices=False)
+        if _end_of(measure, measure_length) == measure_length:
+            continue
+        _set_start_times_by_voice(measure)
+        if _end_of(measure, measure_length) == measure_length:
+            continue
+        for g, start in zip(measure, starts, strict=True):
+            g.start = start
 
 
 _BEFORE_NOTES_ORDER = ["clef", "keySignature", "timeSignature"]

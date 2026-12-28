@@ -11,6 +11,7 @@ from homr.music_xml.tokens import (
     SymbolChord,
     TimeSignature,
     division_and_measure_lengths,
+    fit_overfull_measures,
     group_into_chords,
     starts_with_time_signature,
     time_signature_length,
@@ -127,6 +128,7 @@ class PartBuilder:
         else:
             inherited_time = None
         self.inherited_time = inherited_time
+        fit_overfull_measures(self.groups, self.nominator, self.nominators)
         self.beats = 4 * constants.duration_of_quarter
         self.time_signature_no = 0
         self.volta_number = 1
@@ -347,17 +349,29 @@ class PartBuilder:
         )
 
     def mark_whole_measure_rests(self) -> None:
-        """A whole rest alone in its staff fills the measure in any meter, e.g. 9/8."""
-        for staff in {n.staff for n in self.measure.notes()}:
-            notes = [n for n in self.measure.notes() if n.staff == staff and not n.is_grace]
-            if len(notes) != 1:
+        """
+        A whole rest alone in its voice fills the measure in any meter, e.g. 9/8. So does
+        any rest there which is longer than the meter: the model reads e.g. a dotted half
+        rest in 9/16.
+        """
+        measure_length = self.divisions(self.nominator)
+        notes = [n for n in self.measure.notes() if not n.is_grace]
+        for rest in notes:
+            if not rest.is_rest or rest.time_modification is not None:
                 continue
-            rest = notes[0]
-            is_whole_rest = rest.is_rest and rest.type == "whole" and rest.dots == 0
-            if is_whole_rest and rest.time_modification is None:
+            in_staff = [n for n in notes if n.staff == rest.staff and n is not rest]
+            if in_staff and (
+                rest.start != 0
+                # A note which starts during the rest got the voice of the rest by mistake
+                or any(n.position == rest.position and n.start >= rest.end for n in in_staff)
+            ):
+                continue
+            if rest.type == "whole" or (rest.duration or 0) > measure_length:
                 rest.is_measure_rest = True
+                rest.type = "whole"
+                rest.dots = 0
                 rest.start = 0
-                rest.duration = self.divisions(self.nominator)
+                rest.duration = measure_length
 
     def add_measure_rests(self, measure: m.Measure) -> None:
         for staff in (1, 2) if self.part.has_two_staves else (1,):

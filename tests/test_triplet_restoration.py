@@ -100,6 +100,33 @@ def _rhythms(symbols: list[EncodedSymbol], position: str) -> list[str]:
     ]
 
 
+def _against_eighths(note: str, count: int, eighths: int) -> str:
+    """So many notes in the right hand, in groups of three against eighths in the left."""
+    lines = [
+        f"{note} C5 _ _ _ upper"
+        + ("&note_8 C3 _ _ _ lower" if i % 3 == 0 and i // 3 < eighths else "")
+        for i in range(count)
+    ]
+    return "\n".join([*lines, BARLINE])
+
+
+def _against_a_quarter_and_a_half(last_note: str) -> str:
+    """
+    Three beats of 9/16: the right hand holds a note for two beats and then plays
+    last_note, which is a dotted eighth, against three sixteenths per beat.
+    """
+    beat = "note_16 C3 _ _ _ lower\n" * 2
+    return (
+        "note_4. C5 _ _ _ upper&note_16 C3 _ _ _ lower\n"
+        + beat
+        + "note_16 C3 _ _ _ lower\n"
+        + beat
+        + f"{last_note} C5 _ _ _ upper&note_16 C3 _ _ _ lower\n"
+        + beat
+        + BARLINE
+    )
+
+
 class TestTripletRestoration(unittest.TestCase):
     def test_three_equal_notes_against_one_beat_become_a_triplet(self) -> None:
         voice = _voice(HEADER, *[THREES_AGAINST_QUARTERS] * 3)
@@ -194,3 +221,47 @@ class TestTripletRestoration(unittest.TestCase):
         result = restore_unmarked_triplets(voice)
 
         self.assertEqual(_rhythms(result, "upper"), ["rest_8"] * 18)
+
+    def test_a_long_run_of_triplets_which_fits_the_meter_needs_no_others(self) -> None:
+        header = HEADER.replace("timeSignature/4", "timeSignature12/8")
+        voice = _voice(header, _against_eighths("note_16", 36, 12))
+
+        result = restore_unmarked_triplets(voice)
+
+        self.assertEqual(_rhythms(result, "upper"), ["note_24"] * 36)
+        self.assertEqual(_rhythms(result, "lower"), ["note_8"] * 12)
+
+    def test_the_other_measures_tell_the_meter_too(self) -> None:
+        plain = "\n".join(["note_1. C5 _ _ _ upper&note_1. C3 _ _ _ lower", BARLINE])
+        voice = _voice(HEADER, *[plain] * 3, _against_eighths("note_16", 36, 12))
+
+        result = restore_unmarked_triplets(voice)
+
+        self.assertEqual(_rhythms(result, "upper"), ["note_1."] * 3 + ["note_24"] * 36)
+
+    def test_a_long_run_which_does_not_fit_the_meter_is_left_alone(self) -> None:
+        header = HEADER.replace("timeSignature/4", "timeSignature4/4")
+        voice = _voice(header, _against_eighths("note_16", 36, 12))
+
+        result = restore_unmarked_triplets(voice)
+
+        self.assertEqual(_rhythms(result, "upper"), ["note_16"] * 36)
+
+    def test_a_missed_dot_makes_no_triplets_where_the_measure_has_its_length(self) -> None:
+        header = HEADER.replace("timeSignature/4", "timeSignature9/16")
+        voice = _voice(header, *[_against_a_quarter_and_a_half("note_8")] * 3)
+
+        result = restore_unmarked_triplets(voice)
+
+        self.assertEqual(_rhythms(result, "lower"), ["note_16"] * 27)
+
+    def test_most_measures_tell_the_length_if_no_meter_is_printed(self) -> None:
+        voice = _voice(
+            HEADER,
+            *[_against_a_quarter_and_a_half("note_8.")] * 5,
+            *[_against_a_quarter_and_a_half("note_8")] * 3,
+        )
+
+        result = restore_unmarked_triplets(voice)
+
+        self.assertEqual(_rhythms(result, "lower"), ["note_16"] * 72)
