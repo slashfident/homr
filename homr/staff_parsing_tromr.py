@@ -1,8 +1,10 @@
 import math
 from collections import Counter
+from fractions import Fraction
 
 from homr.beam_retry import retry_overfull
 from homr.model import BarLine, Note, Staff, note_names
+from homr.rereading import reread
 from homr.transformer.configs import Config
 from homr.transformer.staff2score import Staff2Score
 from homr.transformer.vocabulary import (
@@ -19,12 +21,30 @@ def parse_staff_tromr(staff: Staff, staff_image: NDArray, config: Config) -> lis
     symbols = predict_best(staff_image, staff=staff, config=config)
     if inference is not None:
         symbols = retry_overfull(symbols, staff_image, staff, inference)
+    _recover_staff_pitches(staff, symbols)
+    return symbols
+
+
+def reread_staff_tromr(
+    symbols: list[EncodedSymbol], staff: Staff, staff_image: NDArray, typical: Fraction | None
+) -> list[EncodedSymbol]:
+    """
+    Reads a staff again whose symbols from parse_staff_tromr don't make sense.
+    typical is the usual length of a measure.
+    """
+    if inference is None:
+        return symbols
+    symbols = reread(symbols, staff_image, staff, inference, typical)
+    _recover_staff_pitches(staff, symbols)
+    return symbols
+
+
+def _recover_staff_pitches(staff: Staff, symbols: list[EncodedSymbol]) -> None:
     if not staff.is_grandstaff:
         _recover_pitches(staff, symbols, "upper")
     elif pair := staff.split():
         _recover_pitches(pair[0], symbols, "upper")
         _recover_pitches(pair[1], symbols, "lower")
-    return symbols
 
 
 def _recover_pitches(staff: Staff, symbols: list[EncodedSymbol], position: str) -> None:

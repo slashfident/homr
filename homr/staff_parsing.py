@@ -1,18 +1,21 @@
 import itertools
 import math
+from dataclasses import dataclass
 
 import cv2
 import numpy as np
 
 from homr import constants
 from homr.debug import Debug
+from homr.false_triplets import remove_false_triplets
 from homr.image_utils import crop_image_and_return_new_top
 from homr.model import MultiStaff, Staff
 from homr.number_recognition import read_numbers
 from homr.point_mapping import PointMapping, chain, identity, undo_crop, undo_resize
+from homr.rereading import is_suspicious, typical_measure_length, usual_key
 from homr.simple_logging import eprint
 from homr.staff_dewarping import StaffDewarping, dewarp_staff_image
-from homr.staff_parsing_tromr import parse_staff_tromr
+from homr.staff_parsing_tromr import parse_staff_tromr, reread_staff_tromr
 from homr.staff_regions import StaffRegions
 from homr.system_repair import _layout
 from homr.transformer.configs import Config, default_config
@@ -228,25 +231,55 @@ def _get_symbol_center(symbol: EncodedSymbol) -> tuple[float, float] | None:
     return float(center[0]), float(center[1])
 
 
-def parse_staff_image(
-    debug: Debug,
-    index: int,
-    staff: Staff,
-    image: NDArray,
-    regions: StaffRegions,
-    config: Config,
-    page_to_input_image: PointMapping = identity,
-) -> list[EncodedSymbol]:
+@dataclass
+class StaffReading:
+    """The symbols read from a staff, in the coordinates of its image."""
+
+    index: int
+    image: NDArray
+    staff: Staff
+    to_page: PointMapping
+    symbols: list[EncodedSymbol]
+
+
+def read_staff_image(
+    debug: Debug, index: int, staff: Staff, image: NDArray, regions: StaffRegions, config: Config
+) -> StaffReading:
     staff_image, transformed_staff, staff_to_page = prepare_staff_image(
         debug, index, staff, image, regions=regions
     )
     eprint("Running TrOmr inference on staff image", index)
     result = parse_staff_tromr(staff_image=staff_image, staff=transformed_staff, config=config)
-    result = read_numbers(staff_image, result, transformed_staff)
+    return StaffReading(index, staff_image, transformed_staff, staff_to_page, result)
+
+
+def reread_suspicious_staffs(readings: dict[tuple[int, int], StaffReading]) -> None:
+    """
+    Reads the staffs again which have measures that don't make sense, see homr.rereading.
+    The keys are the system and the voice of the staffs.
+    """
+    typical = typical_measure_length(reading.symbols for reading in readings.values())
+    for voice in {voice for _, voice in readings}:
+        of_voice = [reading for (_, v), reading in readings.items() if v == voice]
+        key = usual_key([reading.symbols for reading in of_voice])
+        for reading in of_voice:
+            if is_suspicious(reading.symbols, typical, key):
+                eprint("Reading staff", reading.index, "again")
+                reading.symbols = reread_staff_tromr(
+                    reading.symbols, reading.staff, reading.image, typical
+                )
+
+
+def finish_staff(
+    debug: Debug, reading: StaffReading, page_to_input_image: PointMapping = identity
+) -> list[EncodedSymbol]:
+    """Reads the numbers and sets the coordinates of the symbols in the input image."""
+    staff_image, index = reading.image, reading.index
+    result = read_numbers(staff_image, reading.symbols, reading.staff)
     for symbol in result:
         center = _get_symbol_center(symbol)
         if center is not None:
-            symbol.image_coordinates = page_to_input_image(staff_to_page(center))
+            symbol.image_coordinates = page_to_input_image(reading.to_page(center))
     if debug.debug:
         result_image = staff_image.copy()
         for i, symbol in enumerate(result):
@@ -348,7 +381,7 @@ def _measure_rests_like(
 
 
 def _clean_up_voice(symbols: list[EncodedSymbol]) -> list[EncodedSymbol]:
-    return restore_unmarked_triplets(remove_duplicated_symbols(symbols))
+    return restore_unmarked_triplets(remove_false_triplets(remove_duplicated_symbols(symbols)))
 
 
 def parse_staffs(
@@ -382,7 +415,7 @@ def parse_staffs(
     number_of_voices = max(len(staff.staffs) for staff in staffs)
     layout = next(_layout(row) for row in staffs if len(row.staffs) == number_of_voices)
     i = 0
-    results: dict[tuple[int, int], list[EncodedSymbol]] = {}
+    readings: dict[tuple[int, int], StaffReading] = {}
     regions = StaffRegions(staffs)
     for voice in range(number_of_voices):
         for staff_index, row in enumerate(staffs):
@@ -393,14 +426,17 @@ def parse_staffs(
                 i += 1
                 continue
             staff = row.staffs[parts[staff_index].index(voice)]
-            result_staff = parse_staff_image(
-                debug, i, staff, image, regions, config, page_to_input_image
-            )
+            reading = read_staff_image(debug, i, staff, image, regions, config)
             i += 1
-            if len(result_staff) == 0:
+            if len(reading.symbols) == 0:
                 eprint("Skipping empty staff", i - 1)
                 continue
-            results[(staff_index, voice)] = result_staff
+            readings[(staff_index, voice)] = reading
+
+    reread_suspicious_staffs(readings)
+    results = {
+        key: finish_staff(debug, reading, page_to_input_image) for key, reading in readings.items()
+    }
 
     voices = []
     for voice in range(number_of_voices):

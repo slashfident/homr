@@ -49,6 +49,7 @@ from homr.staff_detection import (
     estimate_unit_size_from_clefs,
     make_lines_stronger,
 )
+from homr.staff_extension import extend_truncated_staffs
 from homr.staff_parsing import parse_staffs
 from homr.staff_position_save_load import load_staff_positions, save_staff_positions
 from homr.system_repair import repair_systems
@@ -234,6 +235,8 @@ def read_page(image_path: str, config: ProcessingConfig) -> tuple[list[list[Enco
             )
         debug_cleanup = debug
         multi_staffs = repair_systems(debug, multi_staffs)
+        if not config.read_staff_positions:
+            multi_staffs = extend_truncated_staffs(multi_staffs, image)
 
         transformer_config = Config()
         transformer_config.use_gpu_inference = config.transformer_use_gpu
