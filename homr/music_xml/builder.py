@@ -211,7 +211,7 @@ class PartBuilder:
                 measures[0].items.append(m.Time(*self.inherited_time))
             else:
                 beats, beat_type = time_signature_of("timeSignature/4", self.leading_length)
-                measures[0].items.append(m.Time(str(beats), str(beat_type)))
+                measures[0].items.append(m.Time(str(beats), str(beat_type), is_estimated=True))
         return measures
 
     def close_measure(self) -> None:
@@ -280,7 +280,10 @@ class PartBuilder:
         self.time_signature_no += 1
         self.beats, denominator = time_signature_of(group.symbols[0].rhythm, self.nominator)
         self.nominator = Fraction(self.beats, denominator)
-        self.measure.items.append(m.Time(str(self.beats), str(denominator), self.time))
+        is_estimated = "timeSignature/" in group.symbols[0].rhythm
+        self.measure.items.append(
+            m.Time(str(self.beats), str(denominator), self.time, is_estimated)
+        )
 
     def on_barline(self, group: SymbolChord, _: int) -> None:
         """

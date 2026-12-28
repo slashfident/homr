@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 from homr.music_xml import model as m
 from homr.music_xml.builder import PartBuilder
 from homr.music_xml.passes import PASSES, shorten_measure_rests_in_pickup
+from homr.music_xml.split_measures import join_split_measures
 from homr.music_xml.tokens import TimeSignature
 from homr.music_xml.writer import write_part
 from homr.transformer.vocabulary import EncodedSymbol, is_lower_position
@@ -65,6 +66,8 @@ def generate_xml(
         if inherited_times and index < len(inherited_times):
             inherited = inherited_times[index]
         PartBuilder(staff, part, metronome if index == 0 else None, inherited).build()
+    join_split_measures(parts)
+    for part in parts:
         for complete in PASSES:
             complete(part)
     shorten_measure_rests_in_pickup(parts)

@@ -93,6 +93,7 @@ class Time:
     beats: str
     beat_type: str
     time: int = 0
+    is_estimated: bool = False  # the beats come from the measure lengths, not from the image
 
 
 @dataclass
@@ -164,7 +165,7 @@ class Repeat:
 
 @dataclass
 class Barline:
-    location: str
+    location: str  # left, right or, at its time within the measure, middle
     children: list[BarStyle | Ending | Repeat] = field(default_factory=list)
     time: int = 0
 
