@@ -215,7 +215,14 @@ def _add_missing_dot(measure: Measure, target: Fraction) -> Measure | None:
                 continue
             if _is_continued(event, events):
                 continue
-        trial = _replace(measure, target, event.symbol, [_with(event.symbol, rhythm)])
+        chord = {
+            id(e.symbol)
+            for e in events
+            if e.start == event.start
+            and (e.symbol.position, e.symbol.rhythm) == (event.symbol.position, event.symbol.rhythm)
+        }
+        symbols = [_with(s, rhythm) if id(s) in chord else s for s in measure.symbols]
+        trial = fit_measure(Measure(symbols, measure.clefs), target)
         if trial.breaks < measure.breaks and trial.end == measure.end:
             return trial
     return None

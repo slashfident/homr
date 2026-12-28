@@ -18,7 +18,7 @@ from homr.transformer.vocabulary import EncodedSymbol
 # Music in a free or changing meter has no usual length
 _MIN_SHARE = 0.65
 _MIN_MEASURES = 4
-# Fewer measures than this with dots at shared noteheads are misread
+# Fewer notes than this which miss a dot at a shared notehead are misread
 _MIN_MARKED = 3
 
 
@@ -48,8 +48,9 @@ def _with_missing_dots(measures: list[Measure], target: Fraction) -> list[Measur
     """
     dotted = [add_missing_dots(m, target) for m in measures]
     marked = sum(
-        a.symbols != b.symbols and count_long_shared_notes(a) > 0
+        count_long_shared_notes(a)
         for a, b in zip(measures, dotted, strict=True)
+        if a.symbols != b.symbols
     )
     return measures if marked >= _MIN_MARKED else dotted
 
