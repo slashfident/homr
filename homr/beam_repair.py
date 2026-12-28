@@ -108,6 +108,8 @@ def _replace(
 
 def _shorten_quarter(measure: Measure, target: Fraction | None) -> Measure | None:
     """A quarter which sounds into a beam without a start is the start of that beam."""
+    if measure.breaks == 0:
+        return None
     events = _events(measure)
     for first in _beams_without_start(events):
         if any(

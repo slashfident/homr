@@ -41,12 +41,32 @@ def _split_by_time_signature(measures: list[Measure]) -> list[list[Measure]]:
     return sections
 
 
+def _repair(measure: Measure, target: Fraction) -> Measure:
+    for step in (
+        restore_sextuplets_with_rest,
+        remove_false_triplets,
+        repair_with_beams,
+        repair_length,
+    ):
+        measure = _unless_it_overlaps(step(measure, target), measure, target)
+    return measure
+
+
+def _unless_it_overlaps(repaired: Measure, measure: Measure, target: Fraction) -> Measure:
+    """
+    A repaired measure can be too long before the export fits it. If the measure wasn't, all
+    voices must carry on without a gap.
+    """
+    fits = [Measure(m.symbols, m.clefs).end == target for m in (measure, repaired)]
+    return measure if fits == [True, False] and repaired.breaks else repaired
+
+
 def _with_missing_dots(measures: list[Measure], target: Fraction) -> list[Measure]:
     """
     Some editions mark notes of a beam with a longer note of a second voice and leave out its
     rests. Then these notes miss a dot all over the page, but none is printed.
     """
-    dotted = [add_missing_dots(m, target) for m in measures]
+    dotted = [_unless_it_overlaps(add_missing_dots(m, target), m, target) for m in measures]
     marked = sum(
         count_long_shared_notes(a)
         for a, b in zip(measures, dotted, strict=True)
@@ -60,12 +80,9 @@ def repair_measures(symbols: list[EncodedSymbol]) -> list[EncodedSymbol]:
     result: list[EncodedSymbol] = []
     for section in _split_by_time_signature(split_into_measures(symbols)):
         target = _usual_length(section)
-        measures = []
-        for read in section:
-            measure = read if target is None else restore_sextuplets_with_rest(read, target)
-            repaired = repair_with_beams(remove_false_triplets(measure, target), target)
-            measures.append(repaired if target is None else repair_length(repaired, target))
-        if target is not None:
-            measures = _with_missing_dots(measures, target)
+        if target is None:
+            measures = [repair_with_beams(remove_false_triplets(m, None), None) for m in section]
+        else:
+            measures = _with_missing_dots([_repair(m, target) for m in section], target)
         result.extend(symbol for measure in measures for symbol in measure.symbols)
     return result

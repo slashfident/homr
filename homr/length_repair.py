@@ -25,6 +25,7 @@ from homr.transformer.vocabulary import (
 _MAX_MISSING = Fraction(1, 16)
 # A voice which starts late or ends early
 _MAX_BREAKS = 1
+_TRIPLET = 3
 _SEXTUPLET = 6
 _MIN_RUN = 4
 _MAX_IN_RUN = Fraction(1, 8)
@@ -68,6 +69,11 @@ def _changes(measure: Measure) -> Iterator[Changes]:
                     yield {id(s): other for s in symbols}
         for position in {s.position for s in timed}:
             voices.setdefault(position, []).append([s for s in timed if s.position == position])
+    for beam in _beams(measure):
+        values = {c[0].rhythm for c in beam}
+        if len(beam) == _TRIPLET and len(values) == 1:
+            for other in _triplet_value(values.pop()):
+                yield {id(s): other for chord in beam for s in chord}
     for chords in voices.values():
         for first, second in zip(chords, chords[1:], strict=False):
             if _beam(first[0]) == "beamStart" and _beam(second[0]) == "beamStop":

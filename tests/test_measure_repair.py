@@ -150,12 +150,27 @@ class TestMeasureRepair(unittest.TestCase):
         )
         self.assertEqual(result.symbols, _symbols(text.format(24, 24)))
 
+    def test_triplet_in_a_measure_which_is_too_long(self) -> None:
+        text = "r8.C5u+8C3l 8G3l {0}B4u( {0}C5u- {0}D5u) 4C5u+4C3l"
+        result = repair_length(Measure(_symbols(text.format(32))), Fraction(1, 2))
+        self.assertEqual(result.symbols, _symbols(text.format(48)))
+
     def test_missing_dots(self) -> None:
         wrong = "4D5u+4.B4v 2C5u+8A4v 4G4v"
         right = "4.D5u+4.B4v 2C5u+8A4v 4.G4v"
         for text in (wrong, right):
             result = add_missing_dots(Measure(_symbols(text)), Fraction(7, 8))
             self.assertEqual(result.symbols, _symbols(right))
+
+    def test_quarter_of_a_measure_without_gaps_stays(self) -> None:
+        text = "4E4u+4C3l 4C3l+r12C4u 12E4u- 12A3u)"
+        self._assert_beams(text, text)
+
+    def test_repair_makes_no_overlaps(self) -> None:
+        text = "4G2l+12C4v( 12B3u 12C4v) 4G3l+4C5u+12E4v( 12F4v- 12E4v) |"
+        plain = "4C5u 4C5u |"
+        result = repair_measures(_symbols(" ".join([text, *[plain] * 4])))
+        self.assertEqual(result, _symbols(" ".join([text, *[plain] * 4])))
 
     def test_missing_dot_of_a_pair_in_a_beam(self) -> None:
         text = "{}B4u(+4.G3l 16B4u- 8E5u)"
