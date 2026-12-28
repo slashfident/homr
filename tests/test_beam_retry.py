@@ -60,6 +60,23 @@ class TestBeamRetry(unittest.TestCase):
         self.assertEqual(result[: len(self.start)], self.start)
         self.assertEqual(self.source[-2].rhythm, "note_12")
 
+    def test_retry_cannot_introduce_a_stop_from_an_unchanged_bar(self) -> None:
+        first = self.candidate()
+        first[-3].slur = "slurStart_slurStop"
+        first[-5].slur = "beamStart_slurStart"
+        first[-2].slur = "beamStop_slurStop"
+        self.model.predict.side_effect = [first, self.candidate()]
+        result = retry_overfull(self.source, self.image, self.staff, self.model)
+        self.assertEqual(result[-3].slur, "slurStart")
+        self.assertEqual(result[-5].slur, "beamStart_slurStart")
+        self.assertEqual(result[-2].slur, "beamStop_slurStop")
+
+    def test_restore_incoming_stop_on_same_voice_and_pitch(self) -> None:
+        self.source[-3].slur = "slurStop"
+        result = retry_overfull(self.source, self.image, self.staff, self.model)
+        self.assertEqual(result[-3].slur, "slurStop")
+        self.assertEqual(result[-5].slur, "_")
+
     def test_rejects_bad_spacing_and_clipping(self) -> None:
         for value in (float("nan"), float("inf"), 0.0, 100.0):
             staff = Mock()

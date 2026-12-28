@@ -63,6 +63,32 @@ def _pitches(tokens: list[EncodedSymbol]) -> Counter[str]:
     return Counter(s.pitch for s in tokens if s.rhythm.startswith("note"))
 
 
+def _keep_incoming_slurs(source: list[EncodedSymbol], trial: list[EncodedSymbol]) -> None:
+    """The preceding bar is unchanged. Preserve its endpoints on unchanged opening notes.
+
+    Only the first simultaneous attacks can have no preceding attack in this bar.
+    A retry may add a new outgoing arc on that same note, so keep its start and beam.
+    """
+    original = {
+        (s.position, s.pitch, s.rhythm): "slurStop" in s.slur
+        for g in group_into_chords(source)
+        if g.start == 0
+        for s in g.timed()
+        if s.rhythm.startswith("note") and s.slur != "."
+    }
+    for group in group_into_chords(trial):
+        if group.start != 0:
+            break
+        for symbol in group.timed():
+            stop = original.get((symbol.position, symbol.pitch, symbol.rhythm))
+            if stop is None or stop == ("slurStop" in symbol.slur):
+                continue
+            fields = [v for v in symbol.slur.split("_") if v not in {"", ".", "slurStop"}]
+            if stop:
+                fields.append("slurStop")
+            symbol.slur = "_".join(fields) or "_"
+
+
 def _simple(tokens: list[EncodedSymbol]) -> bool:
     return all(
         t.rhythm == "chord"
@@ -178,6 +204,8 @@ def retry_overfull(
     a, b = map(_readings, candidates)
     if a != b:
         return tokens
+    for trial in candidates:
+        _keep_incoming_slurs(source, trial)
     # Keep existing rests unless both readings reproduce all pitched events and
     # one rejects a tiny isolated mark which cannot span a quarter rest.
     rests = [t for t in source if t.rhythm.startswith("rest")]
