@@ -5,7 +5,14 @@ from unittest.mock import Mock, patch
 import numpy as np
 from rapidocr.utils.output import RapidOCROutput
 
-from homr.performance import add_marks, add_pedals, add_wedge, attach, systems
+from homr.performance import (
+    add_marks,
+    add_pedals,
+    add_wedge,
+    attach,
+    check_forte,
+    systems,
+)
 
 
 class TestPerformance(unittest.TestCase):
@@ -127,3 +134,21 @@ class TestPerformance(unittest.TestCase):
         attach(self.row, "più", 30, 210, 20, 8, verified=True)
         self.assertEqual(len(self.measure.findall(".//dynamics/p")), 1)
         self.assertEqual(self.measure.findtext(".//words"), "più")
+
+    def test_isolated_forte_requires_clear_left_margin_and_confirmation(self) -> None:
+        attach(self.row, "sf", 36, 140, 8, 10)
+        region = np.full((60, 100), 255, dtype=np.uint8)
+        region[20:44, 30:50] = 0
+        # A second component to the left could be the s of a genuine sf.
+        region[25:36, 20:29] = 0
+        with patch("homr.performance.confirmed_dynamic") as verify:
+            check_forte(self.row, region, 110, 10, Mock())
+            verify.assert_not_called()
+            region[25:36, 20:29] = 255
+            verify.return_value = False
+            check_forte(self.row, region, 110, 10, Mock())
+            self.assertIsNotNone(self.measure.find(".//dynamics/sf"))
+            verify.return_value = True
+            check_forte(self.row, region, 110, 10, Mock())
+            self.assertIsNone(self.measure.find(".//dynamics/sf"))
+            self.assertIsNotNone(self.measure.find(".//dynamics/f"))

@@ -131,6 +131,44 @@ def confirmed_dynamic(reader: RapidOCR, image: NDArray, label: str) -> bool:
     )
 
 
+def check_forte(row: list[Anchor], image: NDArray, top: int, unit: float, reader: RapidOCR) -> None:
+    """Recheck a possible forte missed by the line OCR but classified as sf."""
+    measures = {n.measure for n in row if n.measure.find(".//dynamics/sf") is not None}
+    if not measures:
+        return
+    _, labels, stats, _ = cv2.connectedComponentsWithStats((image < 160).astype(np.uint8))
+    for label, stat in enumerate(stats[1:], 1):
+        x, y, w, h, _ = map(int, stat)
+        if not (1.7 * unit < h < 3.5 * unit and 0.6 * h < w < 1.15 * h):
+            continue
+        cx, cy = x + w / 2, top + y + h / 2
+        target = min(row, key=lambda a: abs(a.x - cx) + 0.35 * abs(a.y - cy))
+        if target.measure not in measures or abs(target.y - cy) > 8 * unit:
+            continue
+        placement = "above" if cy < target.y else "below"
+        candidates = [
+            d
+            for d in nearby_dynamics(row, target, cx, 4 * unit)
+            if d.findtext("staff") == target.staff
+            and d.get("placement") == placement
+            and d.find("direction-type/dynamics/sf") is not None
+        ]
+        if len(candidates) != 1:
+            continue
+        # A separate s can overlap the bounding rectangle of an italic f.
+        # Require clear space on the left before classifying a single glyph.
+        margin = max(1, round(0.5 * unit))
+        region = labels[y : y + h, max(0, x - margin) : x + w]
+        if x < margin or np.any((region != 0) & (region != label)):
+            continue
+        pad = max(1, round(h / 14))
+        glyph = np.pad(image[y : y + h, x : x + w], pad, constant_values=255)
+        if confirmed_dynamic(reader, glyph, "f"):
+            sf = candidates[0].find("direction-type/dynamics/sf")
+            if sf is not None:
+                sf.tag = "f"
+
+
 def attach(
     row: list[Anchor],
     text: str,
@@ -477,6 +515,7 @@ def add_marks(
             or result.txts is None
             or result.scores is None
         ):
+            check_forte(row, image, top, unit, reader)
             continue
         pedal_symbols = []
         digit_boxes = []
@@ -506,4 +545,5 @@ def add_marks(
                 add_dashes(row, image, top, int(x + w), int(y + h / 2), unit)
         recover_digits(row, image, top, unit, digit_boxes)
         add_pedals(row, pedal_symbols, unit)
+        check_forte(row, image, top, unit, reader)
     eprint("Performance pass:", len(rows), "staff systems")
