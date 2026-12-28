@@ -47,18 +47,26 @@ def _find_halves(
     length = lengths.pop()
     if length is None or lengths:
         return None
-    halves: list[Fraction] = []
-    for side in (0, 1):
-        ends = {
+    ends = [
+        {
             Fraction(end, 4 * part.divisions)
             for part, pair in zip(parts, pairs, strict=True)
             for end in _staff_ends(pair[side])
         }
-        if len(ends) != 1:
-            return None
-        halves.append(ends.pop())
-    first, second = halves
-    return (first, second) if min(halves) > 0 and first + second == length else None
+        for side in (0, 1)
+    ]
+    if len(ends[1]) != 1:
+        return None
+    second = ends[1].pop()
+    first = length - second
+    if min(first, second) <= 0:
+        return None
+    if ends[0] != {first} and not all(
+        _has_held_notes(left, int(first * 4 * part.divisions), int(length * 4 * part.divisions))
+        for part, (left, _) in zip(parts, pairs, strict=True)
+    ):
+        return None
+    return first, second
 
 
 def _is_split_boundary(left: m.Measure, right: m.Measure) -> bool:
@@ -87,6 +95,21 @@ def _staff_ends(measure: m.Measure) -> set[int]:
         if not note.is_measure_rest:
             ends[note.staff] = max(ends.get(note.staff, 0), note.end)
     return set(ends.values())
+
+
+def _has_held_notes(measure: m.Measure, split: int, length: int) -> bool:
+    """
+    Whether each staff ends at a double barline at split, except for notes of another
+    voice which are held beyond it.
+    """
+    if not any(isinstance(i, m.Barline) and i.location == "right" for i in measure.items):
+        return False
+    notes = [note for note in measure.notes() if not note.is_measure_rest]
+    ending = {note.staff for note in notes if note.end == split}
+    return {note.staff for note in notes} == ending and all(
+        note.end <= split or (note.start < split and note.end <= length and not note.is_rest)
+        for note in notes
+    )
 
 
 def _resting_staves(measure: m.Measure) -> set[int]:
