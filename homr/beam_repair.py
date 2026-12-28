@@ -166,6 +166,23 @@ def _lengthen_last_of_beam(measure: Measure, target: Fraction | None) -> Measure
     return None
 
 
+def _is_continued(event: _Event, events: list[_Event]) -> bool:
+    """
+    The voice goes on after the event if a rest follows, or more notes than the other voices
+    need. These can have the position of another voice.
+    """
+    others = [
+        e
+        for e in events
+        if e is not event
+        and is_lower_position(e.symbol.position) == is_lower_position(event.symbol.position)
+    ]
+    following = [e for e in others if e.start == event.end]
+    ending = [e for e in others if e.end == event.end]
+    has_more_notes = len(following) > len(ending)
+    return has_more_notes or any(e.symbol.rhythm.startswith("rest") for e in following)
+
+
 def _add_missing_dot(measure: Measure, target: Fraction) -> Measure | None:
     events = _events(measure)
     for event in events:
@@ -174,14 +191,7 @@ def _add_missing_dot(measure: Measure, target: Fraction) -> Measure | None:
         if not event.is_note or (is_beamed and event.symbol.get_duration().dots != 1):
             continue
         rhythm = event.symbol.rhythm + "."
-        # A rest in the gap can have the position of another voice
-        is_rest_next = any(
-            e.symbol.rhythm.startswith("rest")
-            and e.start == event.end
-            and is_lower_position(e.symbol.position) == is_lower_position(event.symbol.position)
-            for e in events
-        )
-        if rhythm not in _VALUES or is_rest_next:
+        if rhythm not in _VALUES or _is_continued(event, events):
             continue
         trial = _replace(measure, target, event.symbol, [_with(event.symbol, rhythm)])
         if trial.breaks < measure.breaks and trial.end == measure.end:

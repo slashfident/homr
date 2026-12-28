@@ -150,11 +150,27 @@ def _apply(measure: Measure, changes: Changes) -> Measure:
     return Measure(symbols, measure.clefs)
 
 
+def _short_ends(measure: Measure) -> Iterator[Changes]:
+    """The last notes of a beam can have half of their value."""
+    for beam in _beams(measure):
+        value = beam[-1][0].rhythm
+        run = [chord for chord in beam if chord[0].rhythm == value]
+        longer = [
+            v for v in _other_values(value) if length(EncodedSymbol(v)) == 2 * length(beam[-1][0])
+        ]
+        if 1 < len(run) < len(beam) and beam[-len(run) :] == run and longer:
+            yield {id(s): longer[0] for chord in run for s in chord}
+
+
 def _fill_gap(measure: Measure, target: Fraction) -> Measure:
     """Many notes with a value which is too short leave a gap at the end of their beam."""
     for changes in chain(_with_sextuplet(measure), _runs(measure)):
         trial = fit_measure(_apply(measure, changes), target)
         if trial.end == target and trial.breaks < min(measure.breaks, _MAX_BREAKS + 1):
+            return trial
+    for changes in _short_ends(measure):
+        trial = fit_measure(_apply(measure, changes), target)
+        if trial.end == target and trial.breaks < measure.breaks:
             return trial
     return measure
 
