@@ -189,16 +189,32 @@ def _is_continued(event: _Event, events: list[_Event]) -> bool:
     return has_more_notes or any(e.symbol.rhythm.startswith("rest") for e in following)
 
 
+def _starts_dotted_pair(event: _Event, events: list[_Event]) -> bool:
+    """A single note of half the value which follows in a beam is the short one of a pair."""
+    following = [
+        e
+        for e in events
+        if e.symbol.position == event.symbol.position and e.start > event.start and e.is_note
+    ]
+    values = [length(next(chord).symbol) for _, chord in groupby(following, key=lambda e: e.start)]
+    half = length(event.symbol) / 2
+    is_short = event.symbol.get_duration().dots == 0 and event.beam in ("beamStart", "beamContinue")
+    return is_short and values[:1] == [half] and values[1:2] != [half]
+
+
 def _add_missing_dot(measure: Measure, target: Fraction) -> Measure | None:
     events = _events(measure)
     for event in events:
-        is_beamed = event.beam not in (empty, nonote)
-        # In a beam a gap can also be a missing note, except for a second dot
-        if not event.is_note or (is_beamed and event.symbol.get_duration().dots != 1):
-            continue
         rhythm = event.symbol.rhythm + "."
-        if rhythm not in _VALUES or _is_continued(event, events):
+        if not event.is_note or rhythm not in _VALUES:
             continue
+        if not _starts_dotted_pair(event, events):
+            # In a beam a gap can also be a missing note, except for a second dot
+            is_beamed = event.beam not in (empty, nonote)
+            if is_beamed and event.symbol.get_duration().dots != 1:
+                continue
+            if _is_continued(event, events):
+                continue
         trial = _replace(measure, target, event.symbol, [_with(event.symbol, rhythm)])
         if trial.breaks < measure.breaks and trial.end == measure.end:
             return trial

@@ -157,6 +157,11 @@ class TestMeasureRepair(unittest.TestCase):
             result = add_missing_dots(Measure(_symbols(text)), Fraction(7, 8))
             self.assertEqual(result.symbols, _symbols(right))
 
+    def test_missing_dot_of_a_pair_in_a_beam(self) -> None:
+        text = "{}B4u(+4.G3l 16B4u- 8E5u)"
+        result = add_missing_dots(Measure(_symbols(text.format("8"))), Fraction(3, 8))
+        self.assertEqual(result.symbols, _symbols(text.format("8.")))
+
     def test_no_dot_where_the_voice_goes_on(self) -> None:
         for text in ("4C4l+8G4v 4E4l+8F4v 8D4v 4C4u 8A4m", "4G4l+4D5u 8E4m+8D5u"):
             measure = Measure(_symbols(text))
