@@ -90,6 +90,13 @@ class TestVocabulary(unittest.TestCase):
             ["timeSignature4/2", "note_1", "timeSignature3/2", "note_1"],
         )
 
+    def test_complete_triplets_of_a_short_measure_are_kept(self) -> None:
+        for count, value in ((3, "note_24"), (5, "note_16")):
+            triplets = [EncodedSymbol("note_24", "C4", position="upper") for _ in range(count)]
+            full = [EncodedSymbol("note_1", "C4", position="upper"), EncodedSymbol("barline")]
+            result = remove_duplicated_symbols([*full, *full, *triplets, EncodedSymbol("barline")])
+            self.assertEqual([s.rhythm for s in result[4:-1]], [value] * count)
+
     def test_remove_duplicates_in_chord(self) -> None:
         tokens_str = """clef_G2 _ _ _ _ upper&clef_F4 _ _ _ _ lower
 keySignature_1 . . . . .
