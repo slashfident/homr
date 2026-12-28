@@ -110,6 +110,12 @@ def _shorten_quarter(measure: Measure, target: Fraction | None) -> Measure | Non
     """A quarter which sounds into a beam without a start is the start of that beam."""
     events = _events(measure)
     for first in _beams_without_start(events):
+        if any(
+            e.symbol.rhythm.startswith("rest")
+            and (e.symbol.position, e.end) == (first.symbol.position, first.start)
+            for e in events
+        ):
+            continue  # The beam starts after the rest
         value = length(first.symbol)
         for event in events:
             if not event.is_note or event.symbol.rhythm != "note_4":
@@ -326,3 +332,10 @@ def add_missing_dots(measure: Measure, target: Fraction) -> Measure:
         measure = dotted
         dotted = _add_missing_dot(measure, target)
     return measure
+
+
+def count_long_shared_notes(measure: Measure) -> int:
+    """The notes with the notehead of a shorter note of another voice."""
+    events = [e for e in _events(measure) if e.is_note]
+    shorter = {(e.start, e.symbol.pitch): e.end for e in sorted(events, key=lambda e: -e.end)}
+    return sum(e.end > shorter[e.start, e.symbol.pitch] for e in events)

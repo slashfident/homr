@@ -660,7 +660,8 @@ def _separate_shared_noteheads(chord: list[EncodedSymbol]) -> list[EncodedSymbol
     """
     A pitch which a position has twice, once in a beam and once as a longer note without a
     beam, is a notehead which two voices share. The longer one belongs to the other voice. If
-    that has notes, it is dropped, because the beam needs the shorter one.
+    that has notes, it is dropped, because the beam needs the shorter one, unless it is a part
+    of an octave.
     """
     result = []
     positions = {s.position for s in chord}
@@ -675,7 +676,12 @@ def _separate_shared_noteheads(chord: list[EncodedSymbol]) -> list[EncodedSymbol
         )
         if other_voice is None or symbol.pitch in (nonote, empty) or not is_shared:
             result.append(symbol)
-        elif other_voice not in positions:
+        elif other_voice not in positions or any(
+            s.position == other_voice
+            and s.get_duration().fraction == value
+            and s.pitch[:-1] == symbol.pitch[:-1]
+            for s in chord
+        ):
             moved = copy.copy(symbol)
             moved.position = other_voice
             result.append(moved)

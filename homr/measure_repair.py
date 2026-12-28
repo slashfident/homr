@@ -5,6 +5,7 @@ from fractions import Fraction
 
 from homr.beam_repair import (
     add_missing_dots,
+    count_long_shared_notes,
     drop_false_octave_shifts,
     repair_with_beams,
 )
@@ -17,6 +18,8 @@ from homr.transformer.vocabulary import EncodedSymbol
 # Music in a free or changing meter has no usual length
 _MIN_SHARE = 0.65
 _MIN_MEASURES = 4
+# Fewer measures than this with dots at shared noteheads are misread
+_MIN_MARKED = 3
 
 
 def _usual_length(measures: list[Measure]) -> Fraction | None:
@@ -38,15 +41,30 @@ def _split_by_time_signature(measures: list[Measure]) -> list[list[Measure]]:
     return sections
 
 
+def _with_missing_dots(measures: list[Measure], target: Fraction) -> list[Measure]:
+    """
+    Some editions mark notes of a beam with a longer note of a second voice and leave out its
+    rests. Then these notes miss a dot all over the page, but none is printed.
+    """
+    dotted = [add_missing_dots(m, target) for m in measures]
+    marked = sum(
+        a.symbols != b.symbols and count_long_shared_notes(a) > 0
+        for a, b in zip(measures, dotted, strict=True)
+    )
+    return measures if marked >= _MIN_MARKED else dotted
+
+
 def repair_measures(symbols: list[EncodedSymbol]) -> list[EncodedSymbol]:
     symbols = drop_false_octave_shifts(symbols)
     result: list[EncodedSymbol] = []
     for section in _split_by_time_signature(split_into_measures(symbols)):
         target = _usual_length(section)
+        measures = []
         for read in section:
             measure = read if target is None else restore_sextuplets_with_rest(read, target)
             repaired = repair_with_beams(remove_false_triplets(measure, target), target)
-            if target is not None:
-                repaired = add_missing_dots(repair_length(repaired, target), target)
-            result.extend(repaired.symbols)
+            measures.append(repaired if target is None else repair_length(repaired, target))
+        if target is not None:
+            measures = _with_missing_dots(measures, target)
+        result.extend(symbol for measure in measures for symbol in measure.symbols)
     return result

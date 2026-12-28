@@ -163,9 +163,28 @@ class TestMeasureRepair(unittest.TestCase):
             self.assertEqual(add_missing_dots(measure, measure.end).symbols, _symbols(text))
 
     def test_shared_notehead_when_the_other_voice_has_notes(self) -> None:
-        text = "4C5u+4C4v+12C4v( 12F4v- 12D4v)"
+        text = "4E5u+4C4v+12C4v( 12F4v- 12D4v)"
         result = remove_duplicated_symbols(_symbols(text))
         self.assertEqual(result, _symbols(text.replace("+4C4v", "")))
+
+    def test_shared_notehead_of_an_octave(self) -> None:
+        text = "4C5u+4C4{}+12C4v( 12F4v- 12D4v)"
+        result = remove_duplicated_symbols(_symbols(text.format("v")))
+        self.assertEqual(result, _symbols(text.format("u")))
+
+    def test_beam_starts_after_a_rest(self) -> None:
+        text = "4B4u+r8C3l 8G3l- 8D3l) 8B4u"
+        result = repair_with_beams(Measure(_symbols(text)), Fraction(1, 2))
+        self.assertEqual(result.symbols, _symbols(text))
+
+    def test_edition_without_rests_after_marked_notes(self) -> None:
+        marked = "4F3m+8F3l( 8G2l- 8F3l) 4.E3m+8E3l( 8A2l- 8E3l) |"
+        plain = "4.C5u 4.C5u |"
+        dotted = marked.replace("4F", "4.F")
+        for times, right in ((3, marked), (1, dotted)):
+            text = " ".join([marked] * times + [plain] * 4)
+            result = repair_measures(_symbols(text))
+            self.assertEqual(result, _symbols(text.replace(marked, right)))
 
     def test_ambiguous_measure_stays(self) -> None:
         text = "4C5u 4D5u 8E5u"
