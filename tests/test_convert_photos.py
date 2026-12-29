@@ -1,10 +1,12 @@
 import contextlib
 import io
+import multiprocessing
 import subprocess
 import sys
 import tempfile
 import unittest
 from collections import Counter
+from functools import partial
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -333,6 +335,13 @@ class TestConvertPhotosRuns(unittest.TestCase):
         self.assertGreater(len(firsts), 1)
 
     def test_more_workers_make_the_same_pages_and_staves(self) -> None:
+        # Spawned workers import the production photo size and engraving detail.
+        # Use the same settings as the parent that made the cached maps.
+        if multiprocessing.get_start_method() != "fork":
+            pool = partial(multiprocessing.Pool, initializer=setUpModule)
+            patch = mock.patch.object(multiprocessing, "Pool", pool)
+            patch.start()
+            self.addCleanup(patch.stop)
         self.photo(23, "a.jpg")
         self.photo(24, "b.jpg")
         found = []
