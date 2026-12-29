@@ -11,6 +11,8 @@ from rapidocr import RapidOCR
 from rapidocr.ch_ppocr_rec.typings import TextRecOutput
 from rapidocr.utils.output import RapidOCROutput
 
+from homr.bass_digits import align_digit_runs
+from homr.chord_digits import place_chord_digits
 from homr.digit_check import digit_anchors, digit_target, is_footnote
 from homr.direction_placement import place_directions
 from homr.fermata_check import check_fermatas
@@ -614,7 +616,8 @@ def add_marks(
             add_pedals(row, pedal_symbols, unit)
             continue
         check_trills(row, image, top, unit, result)
-        heads = digit_anchors(row, image, top, unit)
+        digit_row = align_digit_runs(row, image, top, unit)
+        heads = digit_anchors(digit_row, image, top, unit)
         triplets = triplet_marks(row, image, top, unit)
         digit_boxes = []
         for box, text, score in zip(result.boxes, result.txts, result.scores, strict=True):
@@ -641,7 +644,7 @@ def add_marks(
                 crop = image[int(y) : int(y + h), int(x) : int(x + w)]
                 reading = translated_words(text, crop, cyrillic)
             attach(
-                row,
+                digit_row if reading.isdigit() else row,
                 reading,
                 float(x),
                 float(top + y + h / 2),
@@ -653,8 +656,9 @@ def add_marks(
             )
             if re.search(r"cresc|dim\.|rit\.|rall\.", text):
                 add_dashes(row, image, top, int(x + w), int(y + h / 2), unit)
-        recover_digits(row, image, top, unit, digit_boxes, heads, triplets)
+        recover_digits(digit_row, image, top, unit, digit_boxes, heads, triplets)
         place_stacked_fingerings(row, result, top, unit)
+        place_chord_digits(row, image, top, unit, result)
         add_pedals(row, pedal_symbols, unit)
         check_forte(row, image, top, unit, reader)
         place_directions(row, image, top, unit, result)
