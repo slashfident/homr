@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from itertools import groupby
 
+from homr.bass_beam import repair_beam_over_rest
 from homr.music_xml.tokens import end_of, is_timed, length
 from homr.rereading import Measure, fit_measure
 from homr.transformer.vocabulary import (
@@ -341,7 +342,8 @@ def repair_with_beams(measure: Measure, target: Fraction | None) -> Measure:
     while repaired is not None:
         measure = repaired
         repaired = (
-            _shorten_quarter(measure, target)
+            repair_beam_over_rest(measure, target)
+            or _shorten_quarter(measure, target)
             or _lengthen_last_of_beam(measure, target)
             or _add_shared_note(measure, target)
         )
