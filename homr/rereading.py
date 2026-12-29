@@ -20,6 +20,8 @@ from typing import Protocol
 import cv2
 import numpy as np
 
+from homr.double_flag import restore_double_flag
+from homr.held_voice import restore_held_voice
 from homr.model import BarLine, Staff
 from homr.music_xml.tokens import (
     SymbolChord,
@@ -316,17 +318,68 @@ def _drop_doubtful_marks(articulation: str, votes: list[str], readings: int) -> 
     return "_".join(kept) or empty
 
 
+def _tie_ends(measure: Measure) -> set[int]:
+    """Same-pitch curves joining consecutive attacks in the same voice."""
+    starts = set()
+    ends = set()
+    for group in measure.groups:
+        for symbol in group.timed():
+            if not _is_note(symbol):
+                continue
+            if "slurStop" in symbol.slur and (group.start, symbol.position, symbol.pitch) in starts:
+                ends.add(id(symbol))
+            if "slurStart" in symbol.slur:
+                starts.add((group.start + length(symbol), symbol.position, symbol.pitch))
+    return ends
+
+
+def _repeated_notes(measure: Measure) -> dict[int, tuple[int, int]]:
+    """Occurrence and count of each repeated pitch and duration on a staff."""
+    groups: dict[tuple[bool, str, str], list[int]] = defaultdict(list)
+    for group in measure.groups:
+        for symbol in group.timed():
+            if _is_note(symbol):
+                groups[is_lower_position(symbol.position), symbol.pitch, symbol.rhythm].append(
+                    id(symbol)
+                )
+    return {
+        key: (index, len(keys))
+        for keys in groups.values()
+        if len(keys) > 1
+        for index, key in enumerate(keys)
+    }
+
+
 def _vote_on_notes(measure: Measure, readings: list[Measure]) -> list[EncodedSymbol]:
     """
     Takes the accidental and the articulation of every note from the majority and drops
     notes of a chord which only few of the readings have.
     """
     votes: dict[Event, list[EncodedSymbol]] = defaultdict(list)
+    lifts: dict[Event, list[str]] = defaultdict(list)
+    # When a voice runs long, its last accidental can land on an earlier
+    # occurrence of the same pitch in another reading. Do not mix those votes.
+    tied = _tie_ends(measure)
+    repeated = _repeated_notes(measure) if tied else {}
+    selected = {
+        _event(g, s): repeated[id(s)]
+        for g in measure.groups
+        for s in g.timed()
+        if id(s) in tied and id(s) in repeated and measure.events[_event(g, s)] == 1
+    }
     for reading in readings:
+        other = _repeated_notes(reading) if selected and reading.end != measure.end else {}
         for group in reading.groups:
             for symbol in group.timed():
                 if _is_note(symbol):
-                    votes[_event(group, symbol)].append(symbol)
+                    event = _event(group, symbol)
+                    votes[event].append(symbol)
+                    if event in selected and id(symbol) in other:
+                        index, count = selected[event]
+                        other_index, other_count = other[id(symbol)]
+                        if count == other_count and index != other_index:
+                            continue
+                    lifts[event].append(symbol.lift)
     replacements: dict[int, EncodedSymbol | None] = {}
     for group in measure.groups:
         notes = [s for s in group.timed() if _is_note(s)]
@@ -343,7 +396,8 @@ def _vote_on_notes(measure: Measure, readings: list[Measure]) -> list[EncodedSym
                 replacements[id(symbol)] = None
                 continue
             changed = copy.copy(symbol)
-            changed.lift = str(_majority((s.lift for s in same), symbol.lift))
+            accidentals = lifts[_event(group, symbol)]
+            changed.lift = str(_majority(accidentals or [symbol.lift], symbol.lift))
             changed.articulation = _drop_doubtful_marks(
                 str(_majority((s.articulation for s in same), symbol.articulation)),
                 [s.articulation for s in same],
@@ -456,7 +510,10 @@ def combine(
         same = sum(_count_differences(measure, c) == 0 for c in candidates)
         is_clear = measure.breaks < _SUSPICIOUS_BREAKS or 2 * same > len(candidates)
         makes_sense = makes_sense and measure.end == target and is_clear
-        result.extend(_vote_on_signs(_vote_on_notes(measure, candidates), candidates))
+        groups = [c.groups for c in candidates]
+        voted = restore_held_voice(_vote_on_notes(measure, candidates), groups)
+        voted = restore_double_flag(voted, groups, target)
+        result.extend(_vote_on_signs(voted, candidates))
         previous = chosen
     return result, makes_sense
 
