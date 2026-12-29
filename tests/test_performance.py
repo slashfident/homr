@@ -74,6 +74,37 @@ class TestPerformance(unittest.TestCase):
         for tag, start in [("pedal", "start"), ("wedge", "diminuendo")]:
             self.assertEqual([e.get("type") for e in self.part.iter(tag)], [start, "stop"])
 
+    def test_pedal_shapes_survive_missing_ocr_text(self) -> None:
+        # A system can have legible pedal symbols even if the OCR engine
+        # found no text at all. Do not lose the graphic detections.
+        score = ET.Element("score-partwise")
+        score.append(self.part)
+        with (
+            patch(
+                "homr.performance.pedal_shapes", return_value=[(40, 230, "Ped."), (80, 230, "*")]
+            ),
+            patch("homr.performance.spacing", return_value=10),
+        ):
+            add_marks(score, np.full((300, 160), 255, dtype=np.uint8), Mock(return_value=None))
+        self.assertEqual([p.get("type") for p in score.iter("pedal")], ["start", "stop"])
+
+    def test_pedal_release_stays_with_its_voice(self) -> None:
+        for a in self.row[2:]:
+            ET.SubElement(a.note, "voice").text = "5"
+        # An earlier voice has a note even closer to the release star.
+        other = ET.Element("note")
+        ET.SubElement(other, "staff").text = "2"
+        ET.SubElement(other, "voice").text = "6"
+        other.append(ET.Comment(" imgpos: 78, 200 "))
+        self.measure.insert(0, other)
+        add_pedals(systems(self.part)[0], [(40, 230, "Ped."), (78, 230, "*")], 10)
+        self.assertEqual([p.get("type") for p in self.part.iter("pedal")], ["start", "stop"])
+
+    def test_unpaired_or_misaligned_pedals_are_skipped(self) -> None:
+        add_pedals(self.row, [(40, 230, "Ped."), (80, 260, "*")], 10)
+        add_pedals(self.row, [(40, 230, "Ped.")], 10)
+        self.assertIsNone(self.part.find(".//pedal"))
+
     def test_unicode_words_and_system_boundary(self) -> None:
         attach(self.row, "più cresc.", 40, 70, 50, 10)
         self.assertEqual(self.part.findtext(".//words"), "più cresc.")

@@ -11,8 +11,12 @@ from rapidocr import RapidOCR
 from rapidocr.ch_ppocr_rec.typings import TextRecOutput
 from rapidocr.utils.output import RapidOCROutput
 
+from homr.direction_placement import place_directions
+from homr.fingering_placement import place_stacked_fingerings
 from homr.simple_logging import eprint
+from homr.small_hairpins import additional_hairpins
 from homr.transformer.vocabulary import DYNAMICS
+from homr.trill_text import check_trills
 from homr.type_definitions import NDArray
 
 
@@ -338,6 +342,7 @@ def hairpins(image: NDArray, unit: float) -> list[tuple[int, int, int, str]]:
                 kind = "crescendo" if abs(z1 - y1) < abs(z2 - y2) else "diminuendo"
                 result.append((x, end, round((y1 + y2 + z1 + z2) / 4), kind))
                 break
+    result.extend(additional_hairpins(image, unit, result))
     return result
 
 
@@ -368,6 +373,55 @@ def add_wedge(row: list[Anchor], left: int, right: int, y: int, kind: str) -> No
         ET.SubElement(direction(a, placement), "wedge", type=value, number=staff)
 
 
+def pedal_shapes(
+    page: NDArray, baseline: int, bottom: int, unit: float
+) -> list[tuple[float, float, str]]:
+    """Find ornate Ped. signs and release stars below the lowest staff."""
+    # A release star can straddle the midpoint between two systems.
+    strip = page[baseline : bottom + round(1.5 * unit)]
+    if not strip.size:
+        return []
+    ink = (strip < 170).astype(np.uint8)
+    starts: list[tuple[float, float, str]] = []
+    stars: list[tuple[float, float, str]] = []
+    # A pedal may touch a staff line. Try again with long lines removed.
+    for remove_lines in (False, True):
+        if remove_lines:
+            if not stars:
+                break
+            kernel = np.ones((1, max(1, round(4 * unit))), np.uint8)
+            ink[cv2.morphologyEx(ink, cv2.MORPH_OPEN, kernel) != 0] = 0
+        _, labels, stats, _ = cv2.connectedComponentsWithStats(ink)
+        for label, stat in enumerate(stats[1:], 1):
+            x, y, w, h, area = map(int, stat)
+            if y < unit or not 1.25 * unit < h < 3.3 * unit or not 0.25 < area / (w * h) < 0.62:
+                continue
+            star = not remove_lines and 0.84 * h < w < 1.17 * h and h < 2.1 * unit
+            word = 2.7 * unit < w < 4 * unit and 1.65 * unit < h and 1.02 * h < w < 1.8 * h
+            if not (star or word):
+                continue
+            mask = (labels[y : y + h, x : x + w] == label).astype(np.uint8)
+            contours, _ = cv2.findContours(mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE)
+            outline = max(contours, key=cv2.contourArea)
+            perimeter = cv2.arcLength(outline, True) / h
+            holes = sum(cv2.contourArea(c) > 0.01 * unit**2 for c in contours) - 1
+            center = (x + w / 2, baseline + y + h / 2)
+            if star and holes > 0 and 5.9 < perimeter < 8.5:
+                stars.append((*center, "*"))
+            if word and holes >= 2 and perimeter > 7.5:
+                # Require the small period directly after the script letters.
+                dots = stats[1:]
+                if np.any(
+                    (np.abs(dots[:, 0] - x - w) < 0.35 * unit)
+                    & (np.abs(dots[:, 1] + dots[:, 3] - y - h) < 0.25 * unit)
+                    & (dots[:, 2] < 0.6 * unit)
+                    & (dots[:, 3] < 0.6 * unit)
+                    & (dots[:, 4] > 0.04 * unit**2)
+                ) and not any(abs(cx - center[0]) < unit for cx, _, _ in starts):
+                    starts.append((*center, "Ped."))
+    return starts + stars if starts and stars else []
+
+
 def add_pedals(row: list[Anchor], symbols: list[tuple[float, float, str]], unit: float) -> None:
     """Require a paired release star below the low staff, including for OCR lookalikes."""
     lower = max(row, key=lambda a: int(a.staff)).staff
@@ -379,15 +433,29 @@ def add_pedals(row: list[Anchor], symbols: list[tuple[float, float, str]], unit:
     for x, y, text in sorted(symbols):
         if y < baseline + unit:
             continue
-        anchor = min(notes, key=lambda a: abs(a.x - x))
         if text in ("Ped", "Ped.", "Red.", "Sed."):
-            pending = (anchor, y)
-        elif (
-            pending
-            and abs(pending[1] - y) < 1.5 * unit
-            and notes.index(anchor) > notes.index(pending[0])
-        ):
-            for a, value in ((pending[0], "start"), (anchor, "stop")):
+            pending = (min(notes, key=lambda a: abs(a.x - x)), y)
+        elif pending and abs(pending[1] - y) < 1.5 * unit:
+            start = pending[0]
+            # A second voice can rewind the MusicXML cursor. Keep both
+            # endpoints on one timeline even when bass notes are shared.
+            voice = [n for n in notes if n.note.findtext("voice") == start.note.findtext("voice")]
+            stop = min(voice, key=lambda n: abs(n.x - x))
+            following = voice.index(stop) + 1
+            if following < len(voice):
+                next_note = voice[following]
+                # A star between the last note and the next bar releases
+                # the pedal after the last note has sounded.
+                if (
+                    next_note.measure is not stop.measure
+                    and stop.x < x < next_note.x
+                    and next_note.x - x <= 3 * unit
+                ):
+                    stop = next_note
+            if voice.index(start) >= voice.index(stop) or abs(stop.x - x) > 5 * unit:
+                pending = None
+                continue
+            for a, value in ((start, "start"), (stop, "stop")):
                 ET.SubElement(direction(a, "below"), "pedal", type=value, line="no", sign="yes")
             pending = None
 
@@ -507,6 +575,7 @@ def add_marks(
         image = page[top:bottom]
         for left, right, y, kind in hairpins(image, unit):
             add_wedge(row, left, right, y + top, kind)
+        pedal_symbols = pedal_shapes(page, int(max(centers)), bottom, unit)
         # Recognition-only calls on a glyph change the reader settings.
         result = reader(image, use_det=True, use_cls=True)
         if (
@@ -516,8 +585,9 @@ def add_marks(
             or result.scores is None
         ):
             check_forte(row, image, top, unit, reader)
+            add_pedals(row, pedal_symbols, unit)
             continue
-        pedal_symbols = []
+        check_trills(row, image, top, unit, result)
         digit_boxes = []
         for box, text, score in zip(result.boxes, result.txts, result.scores, strict=True):
             x, y = box.min(axis=0)
@@ -544,6 +614,8 @@ def add_marks(
             if re.search(r"cresc|dim\.|rit\.|rall\.", text):
                 add_dashes(row, image, top, int(x + w), int(y + h / 2), unit)
         recover_digits(row, image, top, unit, digit_boxes)
+        place_stacked_fingerings(row, result, top, unit)
         add_pedals(row, pedal_symbols, unit)
         check_forte(row, image, top, unit, reader)
+        place_directions(row, image, top, unit, result)
     eprint("Performance pass:", len(rows), "staff systems")
