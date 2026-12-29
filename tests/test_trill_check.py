@@ -75,3 +75,24 @@ def test_separate_letters_stay() -> None:
     cv2.rectangle(image, (X - 6, TOP - 24), (X - 2, TOP - 13), 0, 2)
     cv2.rectangle(image, (X + 1, TOP - 21), (X + 6, TOP - 13), 0, 2)
     assert read(image) == "trill"
+
+
+def test_digit_in_two_pieces_is_no_trill() -> None:
+    image = draw()
+    cv2.rectangle(image, (X - 4, TOP - 25), (X, TOP - 20), 0, 2)
+    cv2.rectangle(image, (X, TOP - 16), (X + 3, TOP - 13), 0, 2)
+    assert read(image) == "_"
+
+
+def test_tenuto_is_no_trill() -> None:
+    image = draw()
+    draw_digit(image)
+    cv2.rectangle(image, (X - 6, TOP - 34), (X + 6, TOP - 31), 0, -1)
+    assert read(image) == "_"
+
+
+def test_slur_is_no_trill() -> None:
+    image = draw()
+    draw_digit(image)
+    cv2.ellipse(image, (X + 8, TOP - 28), (13, 7), 0, 180, 360, 0, 1)
+    assert read(image) == "_"
