@@ -15,6 +15,7 @@ from homr.digit_check import digit_anchors, digit_target, is_footnote
 from homr.direction_placement import place_directions
 from homr.fermata_check import check_fermatas
 from homr.fingering_placement import place_stacked_fingerings
+from homr.hairpin_anchors import reconcile_hairpins
 from homr.phrase_check import check_phrases
 from homr.printed_rest import restore_printed_rests
 from homr.shared_stem import repair_shared_stems
@@ -23,6 +24,7 @@ from homr.small_hairpins import additional_hairpins
 from homr.transformer.vocabulary import DYNAMICS
 from homr.trill_text import check_trills
 from homr.type_definitions import NDArray
+from homr.word_anchors import align_word_wedges
 
 
 @dataclass(frozen=True)
@@ -589,7 +591,8 @@ def add_marks(
             continue
         image = page[top:bottom]
         check_fermatas(row, image, top, unit)
-        for left, right, y, kind in hairpins(image, unit):
+        wedges = hairpins(image, unit)
+        for left, right, y, kind in wedges:
             add_wedge(row, left, right, y + top, kind)
         pedal_symbols = pedal_shapes(page, int(max(centers)), bottom, unit)
         # Recognition-only calls on a glyph change the reader settings.
@@ -637,4 +640,6 @@ def add_marks(
         add_pedals(row, pedal_symbols, unit)
         check_forte(row, image, top, unit, reader)
         place_directions(row, image, top, unit, result)
+        reconcile_hairpins(row, image, top, unit, wedges)
+        align_word_wedges(row, unit, result, wedges)
     eprint("Performance pass:", len(rows), "staff systems")
