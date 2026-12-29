@@ -44,6 +44,18 @@ class TestDirectionPlacement(unittest.TestCase):
         self.assertEqual(self.measure[0].get("placement"), "above")
         self.assertEqual(self.measure[0].findtext("staff"), "2")
 
+    def test_lower_dynamic_keeps_its_complete_hairpin(self) -> None:
+        ET.SubElement(direction(self.row[0], "below"), "wedge", type="crescendo")
+        stop = ET.Element("direction", placement="below")
+        ET.SubElement(ET.SubElement(stop, "direction-type"), "wedge", type="stop")
+        ET.SubElement(stop, "staff").text = "1"
+        self.measure.insert(2, stop)
+        ET.SubElement(ET.SubElement(direction(self.row[1], "above"), "dynamics"), "mf")
+        self.place("mf", 124)
+        for item in self.measure.findall("direction"):
+            self.assertEqual(item.get("placement"), "above")
+            self.assertEqual(item.findtext("staff"), "2")
+
     def test_long_direction_attaches_to_nearest_staff_line_group(self) -> None:
         ET.SubElement(direction(self.row[1], "above"), "words").text = "cresc."
         self.place("cresc.", 110, 110)

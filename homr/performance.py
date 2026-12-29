@@ -11,8 +11,13 @@ from rapidocr import RapidOCR
 from rapidocr.ch_ppocr_rec.typings import TextRecOutput
 from rapidocr.utils.output import RapidOCROutput
 
+from homr.digit_check import digit_anchors, digit_target, is_footnote
 from homr.direction_placement import place_directions
+from homr.fermata_check import check_fermatas
 from homr.fingering_placement import place_stacked_fingerings
+from homr.phrase_check import check_phrases
+from homr.printed_rest import restore_printed_rests
+from homr.shared_stem import repair_shared_stems
 from homr.simple_logging import eprint
 from homr.small_hairpins import additional_hairpins
 from homr.transformer.vocabulary import DYNAMICS
@@ -181,6 +186,7 @@ def attach(
     width: float,
     unit: float,
     verified: bool = False,
+    heads: list[Anchor] | None = None,
 ) -> None:
     # Footnote numbers sometimes follow a direction in the same OCR box.
     text = re.sub(r"(?<=[a-z.])\s+\d+\)$", "", text.rstrip("_ -").lstrip("'’"))
@@ -192,16 +198,9 @@ def attach(
         substitution = "-" in text or "–" in text
         for i, value in enumerate(values):
             center = x + width * (0.5 if substitution else (i + 0.5) / len(values))
-            notes = [
-                a
-                for a in row
-                if a.note.find("pitch") is not None
-                and abs(a.x - center) < 1.55 * unit
-                and abs(a.y - y) < 7 * unit
-            ]
-            if not notes:
+            a = digit_target(row, heads if len(values) > 1 or not width else None, center, y, unit)
+            if a is None:
                 continue
-            a = min(notes, key=lambda n: abs(n.x - center) + 0.29 * abs(n.y - y))
             technical = container(container(a.note, "notations"), "technical")
             if value not in [f.text for f in technical.findall("fingering")]:
                 finger = ET.SubElement(
@@ -257,6 +256,14 @@ def attach(
                             ):
                                 a.measure.remove(d)
             return
+        if verified and value == "mf":
+            inside = nearby_dynamics(row, a, center, width / 2)
+            if len(inside) == 1 and inside[0].findtext("staff") == a.staff:
+                symbols = inside[0].findall("direction-type/dynamics/*")
+                if len(symbols) == 1 and symbols[0].tag == "mp":
+                    symbols[0].tag = "mf"
+                    inside[0].set("placement", placement)
+                    return
         if value == "f":
             for d in nearby:
                 sf = d.find("direction-type/dynamics/sf")
@@ -486,7 +493,12 @@ def add_dashes(row: list[Anchor], image: NDArray, top: int, x: int, y: int, unit
 
 
 def recover_digits(
-    row: list[Anchor], image: NDArray, top: int, unit: float, boxes: list[tuple[float, float, str]]
+    row: list[Anchor],
+    image: NDArray,
+    top: int,
+    unit: float,
+    boxes: list[tuple[float, float, str]],
+    heads: list[Anchor] | None = None,
 ) -> None:
     """Find missed digits using the typeface of confidently read digits on this system."""
     if len(boxes) < 4:
@@ -524,7 +536,7 @@ def recover_digits(
         distances = np.mean(np.abs(templates - glyph), axis=(1, 2))
         closest = int(np.argmin(distances))
         if distances[closest] < 0.16:
-            attach(row, examples[closest][0], cx, top + cy, 0, unit)
+            attach(row, examples[closest][0], cx, top + cy, 0, unit, heads=heads)
 
 
 def translated_words(text: str, crop: NDArray, cyrillic: RapidOCR | None) -> str:
@@ -563,6 +575,9 @@ def add_marks(
     rows.sort(key=lambda row: median(a.y for a in row))
     for i, row in enumerate(rows):
         unit = spacing(page, row)
+        restore_printed_rests(row, page, unit)
+        repair_shared_stems(row, page, unit)
+        check_phrases(row, page, unit, xml)
         centers = [median(a.y for a in row if a.staff == s) for s in {a.staff for a in row}]
         top = max(0, int(min(centers) - 17 * unit))
         bottom = min(len(page), int(max(centers) + 11 * unit))
@@ -573,6 +588,7 @@ def add_marks(
         if bottom <= top:
             continue
         image = page[top:bottom]
+        check_fermatas(row, image, top, unit)
         for left, right, y, kind in hairpins(image, unit):
             add_wedge(row, left, right, y + top, kind)
         pedal_symbols = pedal_shapes(page, int(max(centers)), bottom, unit)
@@ -588,6 +604,7 @@ def add_marks(
             add_pedals(row, pedal_symbols, unit)
             continue
         check_trills(row, image, top, unit, result)
+        heads = digit_anchors(row, image, top, unit)
         digit_boxes = []
         for box, text, score in zip(result.boxes, result.txts, result.scores, strict=True):
             x, y = box.min(axis=0)
@@ -597,12 +614,14 @@ def add_marks(
                 continue
             if not 0.65 * unit < h < 4.4 * unit:
                 continue
-            verified = (
+            verified = (text == "mf" and score >= 0.99) or (
                 text in ("mf", "più")
                 and score > 0.70
                 and confirmed_dynamic(reader, image[int(y) : int(y + h), int(x) : int(x + w)], text)
             )
             if score < 0.90 and not verified:
+                continue
+            if is_footnote(text, image[int(y) : int(y + h), int(x) : int(x + w)], unit):
                 continue
             if score > 0.98 and text.isdigit():
                 digit_boxes.append((float(x + w / 2), float(y + h / 2), text))
@@ -610,10 +629,10 @@ def add_marks(
             if "[" in text and "]" in text:
                 crop = image[int(y) : int(y + h), int(x) : int(x + w)]
                 reading = translated_words(text, crop, cyrillic)
-            attach(row, reading, float(x), float(top + y + h / 2), float(w), unit, verified)
+            attach(row, reading, float(x), float(top + y + h / 2), float(w), unit, verified, heads)
             if re.search(r"cresc|dim\.|rit\.|rall\.", text):
                 add_dashes(row, image, top, int(x + w), int(y + h / 2), unit)
-        recover_digits(row, image, top, unit, digit_boxes)
+        recover_digits(row, image, top, unit, digit_boxes, heads)
         place_stacked_fingerings(row, result, top, unit)
         add_pedals(row, pedal_symbols, unit)
         check_forte(row, image, top, unit, reader)

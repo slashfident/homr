@@ -59,6 +59,21 @@ class TestPerformance(unittest.TestCase):
         attach(self.row, "3", 400, 90, 10, 10)
         self.assertIsNone(self.part.find(".//fingering"))
 
+    def test_verified_mf_corrects_one_overlapping_mp_in_place(self) -> None:
+        attach(self.row, "mp", 30, 180, 20, 10)
+        original = list(self.measure)
+        attach(self.row, "mf", 30, 180, 20, 10, verified=True)
+        self.assertEqual(list(self.measure), original)
+        self.assertIsNone(self.measure.find(".//mp"))
+        self.assertIsNotNone(self.measure.find(".//mf"))
+        self.assertEqual(self.measure.findtext("direction/staff"), "2")
+
+    def test_high_confidence_mf_keeps_mp_on_other_staff(self) -> None:
+        attach(self.row, "mp", 30, 120, 20, 10)
+        attach(self.row, "mf", 30, 180, 20, 10, verified=True)
+        self.assertIsNotNone(self.measure.find(".//mp"))
+        self.assertIsNotNone(self.measure.find(".//mf"))
+
     def test_chord_and_duplicate_dynamics(self) -> None:
         self.row[1].note.insert(0, ET.Element("chord"))
         for _ in range(2):

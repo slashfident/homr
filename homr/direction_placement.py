@@ -92,6 +92,35 @@ def _match_dynamic(glyph: NDArray, samples: list[tuple[str, NDArray]]) -> str | 
     return matches.pop() if len(matches) == 1 else None
 
 
+def _align_hairpin(start: ET.Element, dynamic: ET.Element, times: dict[ET.Element, int]) -> bool:
+    """Keep both ends of an isolated hairpin with the lower voice's dynamic."""
+    if dynamic.findtext("staff") != "2" or dynamic.get("placement") != "above":
+        return False
+    wedges = [d for d in times if d.find("direction-type/wedge") is not None]
+    if len(wedges) != 2 or start not in wedges:
+        return False
+    stop = next(d for d in wedges if d is not start)
+    if times[stop] <= times[start] or stop.find("direction-type/wedge[@type='stop']") is None:
+        return False
+    if any(
+        d is not dynamic and t == times[start] and d.find("direction-type/dynamics") is not None
+        for d, t in times.items()
+    ):
+        return False
+    pair = [d.find("direction-type/wedge") for d in wedges]
+    if len({w.get("number", "1") for w in pair if w is not None}) != 1:
+        return False
+    if any(
+        d.findtext("staff") != "1" or d.get("placement") != "below" or d.find("voice") is not None
+        for d in wedges
+    ):
+        return False
+    for d in wedges:
+        d.set("placement", "above")
+        next(d.iter("staff")).text = "2"
+    return True
+
+
 def place_directions(
     row: list["Anchor"], image: NDArray, top: int, unit: float, result: RapidOCROutput
 ) -> None:
@@ -189,7 +218,9 @@ def place_directions(
                     and abs(y - (centers["1"] + centers["2"]) / 2) < 2 * unit
                 ):
                     wedge = starts[0]
-                    if wedge.findtext("staff") == "2" and wedge.get("placement") == "above":
+                    if _align_hairpin(wedge, item, times):
+                        staff = "2"
+                    elif wedge.findtext("staff") == "2" and wedge.get("placement") == "above":
                         staff = "2"
                     elif wedge.findtext("staff") == "1" and wedge.get("placement") == "below":
                         staff = "1"

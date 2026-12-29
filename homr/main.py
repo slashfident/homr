@@ -33,6 +33,7 @@ from homr.music_xml_generator import (
     last_time_signatures,
     parts_with_lower_staff,
 )
+from homr.natural_check import check_naturals
 from homr.noise_filtering import filter_predictions
 from homr.note_detection import add_notes_to_staffs, combine_noteheads_with_stems
 from homr.onnx_providers import coreml_available, cuda_available, rocm_available
@@ -293,6 +294,7 @@ def write_page(
         page = cv2.imread(image_path, cv2.IMREAD_GRAYSCALE)
         if page is None:
             raise ValueError("Failed to read " + image_path)
+        check_naturals(xml, page)
         add_marks(xml, page, get_reader(), get_cyrillic_reader())
     encoding = "utf-8" if xml_generator_args.performance_marks else "unicode"
     ET.ElementTree(xml).write(xml_file, encoding=encoding, xml_declaration=True)
