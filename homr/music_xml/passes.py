@@ -10,6 +10,7 @@ from homr.music_xml import model as m
 from homr.music_xml.accidentals import add_accidentals
 from homr.music_xml.builder import get_xml_voice
 from homr.music_xml.tuplets import mark_tuplets
+from homr.slur_recovery import recover_cross_staff_slurs
 
 
 def rebalance_voices(part: m.Part) -> None:
@@ -300,6 +301,7 @@ PASSES = [
     close_shared_curves,
     add_stems,
     convert_beams,
+    recover_cross_staff_slurs,
     mark_tuplets,
 ]
 
