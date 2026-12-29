@@ -25,11 +25,16 @@ __all__ = [
 
 class XmlGeneratorArguments:
     def __init__(
-        self, large_page: bool | None = None, metronome: int | None = None, tempo: int | None = None
+        self,
+        large_page: bool | None = None,
+        metronome: int | None = None,
+        tempo: int | None = None,
+        performance_marks: bool = False,
     ):
         self.large_page = large_page
         self.metronome = metronome
         self.tempo = tempo
+        self.performance_marks = performance_marks
 
 
 def generate_xml(
