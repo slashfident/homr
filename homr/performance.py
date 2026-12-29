@@ -23,6 +23,7 @@ from homr.simple_logging import eprint
 from homr.small_hairpins import additional_hairpins
 from homr.transformer.vocabulary import DYNAMICS
 from homr.trill_text import check_trills
+from homr.tuplet_digits import triplet_marks
 from homr.type_definitions import NDArray
 from homr.word_anchors import align_word_wedges
 
@@ -189,6 +190,7 @@ def attach(
     unit: float,
     verified: bool = False,
     heads: list[Anchor] | None = None,
+    triplets: tuple[tuple[float, float], ...] = (),
 ) -> None:
     # Footnote numbers sometimes follow a direction in the same OCR box.
     text = re.sub(r"(?<=[a-z.])\s+\d+\)$", "", text.rstrip("_ -").lstrip("'’"))
@@ -200,6 +202,10 @@ def attach(
         substitution = "-" in text or "–" in text
         for i, value in enumerate(values):
             center = x + width * (0.5 if substitution else (i + 0.5) / len(values))
+            if value == "3" and any(
+                abs(center - mx) < 0.8 * unit and abs(y - my) < 0.8 * unit for mx, my in triplets
+            ):
+                continue
             a = digit_target(row, heads if len(values) > 1 or not width else None, center, y, unit)
             if a is None:
                 continue
@@ -501,6 +507,7 @@ def recover_digits(
     unit: float,
     boxes: list[tuple[float, float, str]],
     heads: list[Anchor] | None = None,
+    triplets: tuple[tuple[float, float], ...] = (),
 ) -> None:
     """Find missed digits using the typeface of confidently read digits on this system."""
     if len(boxes) < 4:
@@ -538,7 +545,7 @@ def recover_digits(
         distances = np.mean(np.abs(templates - glyph), axis=(1, 2))
         closest = int(np.argmin(distances))
         if distances[closest] < 0.16:
-            attach(row, examples[closest][0], cx, top + cy, 0, unit, heads=heads)
+            attach(row, examples[closest][0], cx, top + cy, 0, unit, heads=heads, triplets=triplets)
 
 
 def translated_words(text: str, crop: NDArray, cyrillic: RapidOCR | None) -> str:
@@ -608,6 +615,7 @@ def add_marks(
             continue
         check_trills(row, image, top, unit, result)
         heads = digit_anchors(row, image, top, unit)
+        triplets = triplet_marks(row, image, top, unit)
         digit_boxes = []
         for box, text, score in zip(result.boxes, result.txts, result.scores, strict=True):
             x, y = box.min(axis=0)
@@ -632,10 +640,20 @@ def add_marks(
             if "[" in text and "]" in text:
                 crop = image[int(y) : int(y + h), int(x) : int(x + w)]
                 reading = translated_words(text, crop, cyrillic)
-            attach(row, reading, float(x), float(top + y + h / 2), float(w), unit, verified, heads)
+            attach(
+                row,
+                reading,
+                float(x),
+                float(top + y + h / 2),
+                float(w),
+                unit,
+                verified,
+                heads,
+                triplets,
+            )
             if re.search(r"cresc|dim\.|rit\.|rall\.", text):
                 add_dashes(row, image, top, int(x + w), int(y + h / 2), unit)
-        recover_digits(row, image, top, unit, digit_boxes, heads)
+        recover_digits(row, image, top, unit, digit_boxes, heads, triplets)
         place_stacked_fingerings(row, result, top, unit)
         add_pedals(row, pedal_symbols, unit)
         check_forte(row, image, top, unit, reader)
