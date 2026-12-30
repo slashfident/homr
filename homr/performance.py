@@ -17,12 +17,15 @@ from homr.chord_digits import place_chord_digits
 from homr.cross_staff_digits import place_cross_staff_digits
 from homr.digit_check import digit_anchors, digit_target, is_footnote
 from homr.direction_placement import place_directions
+from homr.expression_text import refine_expression, rejoin_wrapped_rows
 from homr.fermata_check import check_fermatas
 from homr.fingering_placement import place_stacked_fingerings
 from homr.hairpin_anchors import reconcile_hairpins
+from homr.multilingual_tempo import place_multilingual_tempo
 from homr.phrase_check import check_phrases
 from homr.printed_rest import restore_printed_rests
 from homr.run_digits import align_digit_pairs
+from homr.section_marks import check_finger_fermatas, section_label
 from homr.shared_stem import repair_shared_stems
 from homr.simple_logging import eprint
 from homr.small_digits import recover_small_digits
@@ -590,6 +593,7 @@ def add_marks(
 ) -> None:
     rows = [row for part in xml.findall("part") for row in systems(part)]
     rows.sort(key=lambda row: median(a.y for a in row))
+    rejoin_wrapped_rows(rows)
     for i, row in enumerate(rows):
         unit = spacing(page, row)
         restore_printed_rests(row, page, unit)
@@ -621,39 +625,49 @@ def add_marks(
             check_forte(row, image, top, unit, reader)
             add_pedals(row, pedal_symbols, unit)
             continue
+        if i == 0 and cyrillic is not None:
+            place_multilingual_tempo(xml, row, result, top, unit)
         check_trills(row, image, top, unit, result)
         digit_row = align_digit_runs(row, image, top, unit)
         heads = digit_anchors(digit_row, image, top, unit)
         digit_row, heads = align_digit_pairs(digit_row, heads, image, top, unit, result)
         triplets = triplet_marks(row, image, top, unit)
         digit_boxes = []
-        for box, text, score in zip(result.boxes, result.txts, result.scores, strict=True):
+        for box, raw_text, confidence in zip(result.boxes, result.txts, result.scores, strict=True):
             x, y = box.min(axis=0)
+            section = section_label(row, image, top, unit, box, raw_text, confidence)
+            if section is not None:
+                target, label = section
+                ET.SubElement(direction(target, "above"), "rehearsal").text = label
+                continue
             w, h = box.max(axis=0) - box.min(axis=0)
-            if text in ("Ped.", "Ped", "Red.", "Sed.", "*", "✻", "米", "✱") and score > 0.5:
-                pedal_symbols.append((float(x + w / 2), float(top + y + h / 2), text))
+            if (
+                raw_text in ("Ped.", "Ped", "Red.", "Sed.", "*", "✻", "米", "✱")
+                and confidence > 0.5
+            ):
+                pedal_symbols.append((float(x + w / 2), float(top + y + h / 2), raw_text))
                 continue
             if not 0.65 * unit < h < 4.4 * unit:
                 continue
+            crop = image[int(y) : int(y + h), int(x) : int(x + w)]
+            text, score, dx = refine_expression(raw_text, confidence, crop, unit, reader, cyrillic)
             verified = (text == "mf" and score >= 0.99) or (
-                text in ("mf", "più")
-                and score > 0.70
-                and confirmed_dynamic(reader, image[int(y) : int(y + h), int(x) : int(x + w)], text)
+                text in ("mf", "più") and score > 0.70 and confirmed_dynamic(reader, crop, text)
             )
             if score < 0.90 and not verified:
                 continue
-            if is_footnote(text, image[int(y) : int(y + h), int(x) : int(x + w)], unit):
+            if is_footnote(text, crop, unit):
                 continue
             if score > 0.98 and text.isdigit():
                 digit_boxes.append((float(x + w / 2), float(y + h / 2), text))
             reading = text.strip()
             if "[" in text and "]" in text:
-                crop = image[int(y) : int(y + h), int(x) : int(x + w)]
                 reading = translated_words(text, crop, cyrillic)
+            targets = heads if reading == "p" and dx else row
             attach(
-                digit_row if reading.isdigit() else row,
+                digit_row if reading.isdigit() else targets,
                 reading,
-                float(x),
+                float(x) + dx,
                 float(top + y + h / 2),
                 float(w),
                 unit,
@@ -671,6 +685,7 @@ def add_marks(
         recover_small_digits(digit_row, heads, image, top, unit, digit_boxes)
         recover_staff_digits(heads, image, top, unit, digit_boxes)
         place_distant_digits(digit_row, heads, image, top, unit, result, triplets)
+        check_finger_fermatas(row, image, top, unit, result)
         add_pedals(row, pedal_symbols, unit)
         check_forte(row, image, top, unit, reader)
         place_directions(row, image, top, unit, result)
