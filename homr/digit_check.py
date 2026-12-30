@@ -106,7 +106,13 @@ def digit_anchors(row: list["Anchor"], image: NDArray, top: int, unit: float) ->
 
 
 def digit_target(
-    row: list["Anchor"], heads: list["Anchor"] | None, x: float, y: float, unit: float
+    row: list["Anchor"],
+    heads: list["Anchor"] | None,
+    x: float,
+    y: float,
+    unit: float,
+    *,
+    isolated: bool = False,
 ) -> "Anchor | None":
     """Keep the original placement if the printed heads give no clear alternative."""
 
@@ -133,4 +139,35 @@ def digit_target(
         a.staff == original.staff and distance(a) - distance(best) < 0.4 * unit for a in candidates
     ):
         return original
+    if isolated:
+        # A long leap can put the next head beyond the vertical search
+        # window. Do not stack its digit onto an already fingered neighbor.
+        side = "above" if y < original.y else "below"
+        if (
+            abs(original.x - x) > unit
+            and original.note.find(f".//fingering[@placement='{side}']") is not None
+            and any(
+                a.staff == original.staff
+                and a.measure is original.measure
+                and a.note.find("pitch") is not None
+                and abs(a.x - x) < 0.5 * unit
+                and 7 * unit <= abs(a.y - y) < 9 * unit
+                for a in heads
+            )
+        ):
+            return None
+        # A single digit should sit directly above or below its head. An
+        # unverified decoder position must not displace a confirmed head.
+        if (
+            abs(best.x - x) > 0.5 * unit
+            or best.staff != original.staff
+            or best.note.findtext("voice", "1") != original.note.findtext("voice", "1")
+            or abs(_pitch(best) - _pitch(original)) > 7
+        ):
+            return original
+        if best in row and best is not original and len(row) == len(heads):
+            refined = heads[row.index(original)]
+            if abs(refined.x - x) <= 0.5 * unit and abs(refined.y - y) < 7 * unit:
+                return refined
+            return original
     return best
