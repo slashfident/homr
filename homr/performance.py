@@ -12,7 +12,9 @@ from rapidocr.ch_ppocr_rec.typings import TextRecOutput
 from rapidocr.utils.output import RapidOCROutput
 
 from homr.bass_digits import align_digit_runs
+from homr.below_chord import place_distant_digits
 from homr.chord_digits import place_chord_digits
+from homr.cross_staff_digits import place_cross_staff_digits
 from homr.digit_check import digit_anchors, digit_target, is_footnote
 from homr.direction_placement import place_directions
 from homr.fermata_check import check_fermatas
@@ -20,13 +22,17 @@ from homr.fingering_placement import place_stacked_fingerings
 from homr.hairpin_anchors import reconcile_hairpins
 from homr.phrase_check import check_phrases
 from homr.printed_rest import restore_printed_rests
+from homr.run_digits import align_digit_pairs
 from homr.shared_stem import repair_shared_stems
 from homr.simple_logging import eprint
+from homr.small_digits import recover_small_digits
 from homr.small_hairpins import additional_hairpins
+from homr.staff_digits import recover_staff_digits
 from homr.transformer.vocabulary import DYNAMICS
 from homr.trill_text import check_trills
 from homr.tuplet_digits import triplet_marks
 from homr.type_definitions import NDArray
+from homr.voice_digits import place_voice_digits
 from homr.word_anchors import align_word_wedges
 
 
@@ -208,7 +214,7 @@ def attach(
                 abs(center - mx) < 0.8 * unit and abs(y - my) < 0.8 * unit for mx, my in triplets
             ):
                 continue
-            a = digit_target(row, heads if len(values) > 1 or not width else None, center, y, unit)
+            a = digit_target(row, heads, center, y, unit, isolated=len(values) == 1 and width > 0)
             if a is None:
                 continue
             technical = container(container(a.note, "notations"), "technical")
@@ -618,6 +624,7 @@ def add_marks(
         check_trills(row, image, top, unit, result)
         digit_row = align_digit_runs(row, image, top, unit)
         heads = digit_anchors(digit_row, image, top, unit)
+        digit_row, heads = align_digit_pairs(digit_row, heads, image, top, unit, result)
         triplets = triplet_marks(row, image, top, unit)
         digit_boxes = []
         for box, text, score in zip(result.boxes, result.txts, result.scores, strict=True):
@@ -659,6 +666,11 @@ def add_marks(
         recover_digits(digit_row, image, top, unit, digit_boxes, heads, triplets)
         place_stacked_fingerings(row, result, top, unit)
         place_chord_digits(row, image, top, unit, result)
+        place_voice_digits(row, image, top, unit, result)
+        place_cross_staff_digits(row, heads, image, top, unit, result)
+        recover_small_digits(digit_row, heads, image, top, unit, digit_boxes)
+        recover_staff_digits(heads, image, top, unit, digit_boxes)
+        place_distant_digits(digit_row, heads, image, top, unit, result, triplets)
         add_pedals(row, pedal_symbols, unit)
         check_forte(row, image, top, unit, reader)
         place_directions(row, image, top, unit, result)
