@@ -12,6 +12,8 @@ from homr.music_xml.passes import PASSES, shorten_measure_rests_in_pickup
 from homr.music_xml.split_measures import join_split_measures
 from homr.music_xml.tokens import TimeSignature
 from homr.music_xml.writer import write_part
+from homr.note_evidence import repair_overlapping_beams
+from homr.ornament_groups import restore_ornament_groups
 from homr.transformer.vocabulary import EncodedSymbol, is_lower_position
 
 __all__ = [
@@ -70,7 +72,10 @@ def generate_xml(
         inherited = None
         if inherited_times and index < len(inherited_times):
             inherited = inherited_times[index]
-        PartBuilder(staff, part, metronome if index == 0 else None, inherited).build()
+        symbols = staff
+        if args.performance_marks:
+            symbols = repair_overlapping_beams(restore_ornament_groups(staff))
+        PartBuilder(symbols, part, metronome if index == 0 else None, inherited).build()
     join_split_measures(parts)
     for part in parts:
         for complete in PASSES:

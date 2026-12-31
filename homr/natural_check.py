@@ -6,6 +6,7 @@ from statistics import median
 import cv2
 import numpy as np
 
+from homr.accidental_evidence import restore_carried_naturals
 from homr.performance import Anchor, spacing, systems
 from homr.type_definitions import NDArray
 
@@ -128,9 +129,10 @@ def _check_staff(notes: list[Anchor], page: NDArray, unit: float, top_pitch: int
     if line is None:
         return
     signs = _signs(ink, unit)
-    if not signs:
+    if not signs and not any(a.note.findtext("accidental") == "flat" for a in notes):
         return
     heads = _heads(ink, unit)
+    restore_carried_naturals(notes, ink, heads, unit, (left, top), line, top_pitch)
     for sx, sy in signs:
         matches = [
             (x, y)

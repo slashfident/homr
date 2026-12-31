@@ -17,11 +17,13 @@ from homr.chord_digits import place_chord_digits
 from homr.cross_staff_digits import place_cross_staff_digits
 from homr.digit_check import digit_anchors, digit_target, is_footnote
 from homr.direction_placement import place_directions
+from homr.dynamic_evidence import reconcile_dynamic_evidence
 from homr.expression_text import refine_expression, rejoin_wrapped_rows
 from homr.fermata_check import check_fermatas
 from homr.fingering_placement import place_stacked_fingerings
 from homr.hairpin_anchors import reconcile_hairpins
 from homr.multilingual_tempo import place_multilingual_tempo
+from homr.note_evidence import check_note_evidence
 from homr.phrase_check import check_phrases
 from homr.printed_rest import restore_printed_rests
 from homr.run_digits import align_digit_pairs
@@ -691,4 +693,6 @@ def add_marks(
         place_directions(row, image, top, unit, result)
         reconcile_hairpins(row, image, top, unit, wedges)
         align_word_wedges(row, unit, result, wedges)
+        reconcile_dynamic_evidence(row, image, top, unit, result)
+        check_note_evidence(row, image, top, unit, result)
     eprint("Performance pass:", len(rows), "staff systems")
