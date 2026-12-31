@@ -5,11 +5,13 @@ from dataclasses import dataclass
 from fractions import Fraction
 from itertools import pairwise
 
+from homr.cross_staff_slurs import pair_cross_staff_slurs
 from homr.music_xml import mapping
 from homr.music_xml import model as m
 from homr.music_xml.accidentals import add_accidentals
 from homr.music_xml.builder import get_xml_voice
 from homr.music_xml.tuplets import mark_tuplets
+from homr.phrase_evidence import recover_phrase_evidence
 from homr.slur_recovery import recover_cross_staff_slurs
 
 
@@ -302,6 +304,8 @@ PASSES = [
     add_stems,
     convert_beams,
     recover_cross_staff_slurs,
+    pair_cross_staff_slurs,
+    recover_phrase_evidence,
     mark_tuplets,
 ]
 
