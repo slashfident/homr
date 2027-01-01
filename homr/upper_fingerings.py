@@ -380,6 +380,15 @@ def _recover_run(
                 continue
             if score < 0.81 and digit == "1":
                 continue
+            # A row just above the bass staff can be directly below the
+            # treble run. Do not copy it to a head with no stem evidence.
+            if (
+                side == "below"
+                and a.staff == "1"
+                and a.note.find("stem") is None
+                and y - a.y > 5 * unit
+            ):
+                continue
             if side == "below" and any(
                 b.staff == a.staff
                 and b.note.findtext("voice") != a.note.findtext("voice")

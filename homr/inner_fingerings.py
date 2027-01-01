@@ -329,6 +329,18 @@ def _place(row: list["Anchor"], heads: list["Anchor"], digits: list[_Digit], uni
         if a.note.find("time-modification") is not None or a.note.find(_PATH) is not None:
             continue
         side = "above" if y < a.y else "below"
+        # A high ledger note can approach the previous system's lower
+        # digit row. Without a stem, do not bridge that gap.
+        if (
+            a.y - y > 7 * unit
+            and a.staff == "1"
+            and a.note.find("stem") is None
+            and any(
+                b.measure is a.measure and b.staff == a.staff and b.y - a.y > 2 * unit
+                for b in heads
+            )
+        ):
+            continue
         # At a system boundary the next staff's fingering row may be
         # within the search window. Require a local continuation at range.
         if (
