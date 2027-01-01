@@ -215,6 +215,10 @@ def _runs(
                     and _inside_staff(lines, hit[2] - top, unit)
                 )
             if hit and abs(a.x - hit[1]) < unit and 1.25 * unit < abs(a.y - hit[2]) < 5.4 * unit:
+                if a.note.find(_PATH) is None and (
+                    a.note not in confirmed or abs(a.x - hit[1]) > 0.65 * unit
+                ):
+                    continue
                 if (
                     not inside
                     and (hit[3] == "1" or a.note.find(_PATH) is None)
@@ -232,7 +236,12 @@ def _runs(
                     y1 = max(0, round(a.y + end * unit))
                     other = ink[y0:y1, left : round(a.x + 1.6 * unit)]
                     opposite = match_digit(other, samples, left, y0, 0.65, 0.07)
-                    if not opposite or opposite[3] != hit[3] or abs(opposite[1] - a.x) > unit:
+                    if (
+                        not opposite
+                        or opposite[3] != hit[3]
+                        or abs(opposite[1] - a.x) > unit
+                        or abs(opposite[1] - hit[1]) > 0.8 * unit
+                    ):
                         continue
                 _add(a, side, hit[3])
 
@@ -324,7 +333,17 @@ def _place(row: list["Anchor"], heads: list["Anchor"], digits: list[_Digit], uni
         # within the search window. Require a local continuation at range.
         if (
             y - a.y > 7 * unit
-            and a.note.findtext("beam") != "end"
+            and not (
+                a.note.findtext("beam") == "end"
+                and a.staff == "2"
+                and any(
+                    b.staff == a.staff
+                    and b.measure is a.measure
+                    and 0 < a.x - b.x < 9 * unit
+                    and b.y - a.y > unit
+                    for b in heads
+                )
+            )
             and not (
                 a.note.findtext("beam") == "begin"
                 and a.note.findtext("stem") == "down"
@@ -334,13 +353,6 @@ def _place(row: list["Anchor"], heads: list["Anchor"], digits: list[_Digit], uni
                     and b.note.findtext("voice") == a.note.findtext("voice")
                     for b in row
                 )
-            )
-            and not any(
-                b.staff == a.staff
-                and b.measure is a.measure
-                and abs(b.x - x) < 10 * unit
-                and b.note.find(_PATH + "[@placement='below']") is not None
-                for b in heads
             )
         ):
             continue

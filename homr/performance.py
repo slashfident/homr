@@ -40,6 +40,7 @@ from homr.small_digits import recover_small_digits
 from homr.small_hairpins import additional_hairpins
 from homr.staff_digits import recover_staff_digits
 from homr.transfer_guides import check_transfer_guides
+from homr.transfer_wedges import extend_transfer_wedges
 from homr.transformer.vocabulary import DYNAMICS
 from homr.trill_text import check_trills
 from homr.tuplet_digits import triplet_marks
@@ -715,6 +716,7 @@ def add_marks(
         check_forte(row, image, top, unit, reader)
         place_directions(row, image, top, unit, result)
         reconcile_hairpins(row, image, top, unit, wedges)
+        extend_transfer_wedges(row, image, top, unit, wedges)
         align_word_wedges(row, unit, result, wedges)
         reconcile_dynamic_evidence(row, image, top, unit, result)
         place_expressions(row, image, top, unit, result, reader)
