@@ -26,6 +26,8 @@ from homr.fermata_check import check_fermatas
 from homr.fingering_placement import place_stacked_fingerings
 from homr.hairpin_anchors import reconcile_hairpins
 from homr.hairpin_evidence import faint_hairpins, straight_arms, wedge_anchors
+from homr.inner_fingerings import recover_inner_fingerings
+from homr.label_digits import hide_label_index
 from homr.multilingual_tempo import place_multilingual_tempo
 from homr.note_evidence import check_note_evidence
 from homr.phrase_check import check_phrases
@@ -42,6 +44,7 @@ from homr.transformer.vocabulary import DYNAMICS
 from homr.trill_text import check_trills
 from homr.tuplet_digits import triplet_marks
 from homr.type_definitions import NDArray
+from homr.upper_fingerings import recover_upper_fingerings
 from homr.voice_digits import place_voice_digits
 from homr.word_anchors import align_word_wedges
 
@@ -605,6 +608,8 @@ def add_marks(
     rows = [row for part in xml.findall("part") for row in systems(part)]
     rows.sort(key=lambda row: median(a.y for a in row))
     rejoin_wrapped_rows(rows)
+    readings = []
+    finger_systems = []
     for i, row in enumerate(rows):
         unit = spacing(page, row)
         restore_printed_rests(row, page, unit)
@@ -649,11 +654,13 @@ def add_marks(
         digit_row, heads = align_digit_pairs(digit_row, heads, image, top, unit, result)
         triplets = triplet_marks(row, image, top, unit)
         digit_boxes = []
+        digit_image = image
         for box, raw_text, confidence in zip(result.boxes, result.txts, result.scores, strict=True):
             x, y = box.min(axis=0)
             section = section_label(row, image, top, unit, box, raw_text, confidence)
             if section is not None:
                 target, label = section
+                digit_image = hide_label_index(digit_image, box, label, unit)
                 ET.SubElement(direction(target, "above"), "rehearsal").text = label
                 continue
             w, h = box.max(axis=0) - box.min(axis=0)
@@ -693,7 +700,9 @@ def add_marks(
             )
             if re.search(r"cresc|dim\.|rit\.|rall\.", text):
                 add_dashes(row, image, top, int(x + w), int(y + h / 2), unit)
-        recover_digits(digit_row, image, top, unit, digit_boxes, heads, triplets)
+        readings.append((top, unit, result))
+        finger_systems.append((heads, digit_image, top, unit, result))
+        recover_digits(digit_row, digit_image, top, unit, digit_boxes, heads, triplets)
         place_stacked_fingerings(row, result, top, unit)
         place_chord_digits(row, image, top, unit, result)
         place_voice_digits(row, image, top, unit, result)
@@ -710,4 +719,6 @@ def add_marks(
         reconcile_dynamic_evidence(row, image, top, unit, result)
         place_expressions(row, image, top, unit, result, reader)
         check_note_evidence(row, image, top, unit, result)
+    recover_inner_fingerings(rows, page, readings)
+    recover_upper_fingerings(finger_systems)
     eprint("Performance pass:", len(rows), "staff systems")
