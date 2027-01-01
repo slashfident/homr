@@ -11,17 +11,21 @@ from rapidocr import RapidOCR
 from rapidocr.ch_ppocr_rec.typings import TextRecOutput
 from rapidocr.utils.output import RapidOCROutput
 
+from homr.arc_positions import check_arc_positions
 from homr.bass_digits import align_digit_runs
+from homr.bass_phrases import close_bass_phrases
 from homr.below_chord import place_distant_digits
 from homr.chord_digits import place_chord_digits
 from homr.cross_staff_digits import place_cross_staff_digits
 from homr.digit_check import digit_anchors, digit_target, is_footnote
 from homr.direction_placement import place_directions
 from homr.dynamic_evidence import reconcile_dynamic_evidence
+from homr.expression_placement import place_expressions
 from homr.expression_text import refine_expression, rejoin_wrapped_rows
 from homr.fermata_check import check_fermatas
 from homr.fingering_placement import place_stacked_fingerings
 from homr.hairpin_anchors import reconcile_hairpins
+from homr.hairpin_evidence import faint_hairpins, straight_arms, wedge_anchors
 from homr.multilingual_tempo import place_multilingual_tempo
 from homr.note_evidence import check_note_evidence
 from homr.phrase_check import check_phrases
@@ -33,6 +37,7 @@ from homr.simple_logging import eprint
 from homr.small_digits import recover_small_digits
 from homr.small_hairpins import additional_hairpins
 from homr.staff_digits import recover_staff_digits
+from homr.transfer_guides import check_transfer_guides
 from homr.transformer.vocabulary import DYNAMICS
 from homr.trill_text import check_trills
 from homr.tuplet_digits import triplet_marks
@@ -332,10 +337,12 @@ def hairpins(image: NDArray, unit: float) -> list[tuple[int, int, int, str]]:
             4 * unit < w < 90 * unit
             and 0.6 * unit < h < 3 * unit
             and w > 4 * h
-            and area < 0.6 * w * unit
+            and area < 0.66 * w * unit
         ):
             continue
         mask = labels[y : y + h, x : x + w] == label
+        if area >= 0.6 * w * unit and not straight_arms(mask, unit):
+            continue
         top = mask.argmax(axis=0)
         bottom = h - 1 - mask[::-1].argmax(axis=0)
         gap = bottom - top
@@ -371,6 +378,8 @@ def hairpins(image: NDArray, unit: float) -> list[tuple[int, int, int, str]]:
                 result.append((x, end, round((y1 + y2 + z1 + z2) / 4), kind))
                 break
     result.extend(additional_hairpins(image, unit, result))
+    result.extend(faint_hairpins(image, unit, result))
+    result.sort(key=lambda wedge: wedge[0])
     return result
 
 
@@ -601,6 +610,9 @@ def add_marks(
         restore_printed_rests(row, page, unit)
         repair_shared_stems(row, page, unit)
         check_phrases(row, page, unit, xml)
+        check_arc_positions(row, page, unit, xml)
+        close_bass_phrases(row, page, unit, xml)
+        check_transfer_guides(row, page, unit)
         centers = [median(a.y for a in row if a.staff == s) for s in {a.staff for a in row}]
         top = max(0, int(min(centers) - 17 * unit))
         bottom = min(len(page), int(max(centers) + 11 * unit))
@@ -613,8 +625,10 @@ def add_marks(
         image = page[top:bottom]
         check_fermatas(row, image, top, unit)
         wedges = hairpins(image, unit)
-        for left, right, y, kind in wedges:
-            add_wedge(row, left, right, y + top, kind)
+        for wedge in wedges:
+            left, right, y, kind = wedge
+            anchors = wedge_anchors(rows, row, wedges, wedge, top, unit)
+            add_wedge(anchors, left, right, y + top, kind)
         pedal_symbols = pedal_shapes(page, int(max(centers)), bottom, unit)
         # Recognition-only calls on a glyph change the reader settings.
         result = reader(image, use_det=True, use_cls=True)
@@ -694,5 +708,6 @@ def add_marks(
         reconcile_hairpins(row, image, top, unit, wedges)
         align_word_wedges(row, unit, result, wedges)
         reconcile_dynamic_evidence(row, image, top, unit, result)
+        place_expressions(row, image, top, unit, result, reader)
         check_note_evidence(row, image, top, unit, result)
     eprint("Performance pass:", len(rows), "staff systems")
