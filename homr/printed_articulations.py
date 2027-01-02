@@ -185,6 +185,10 @@ def check_printed_articulations(
             for together in attacks.values():
                 if len(together) == 2:
                     high, low = sorted(together, key=_pitch, reverse=True)
+                    # The shared-head pass already checks each stem against
+                    # nearby digits. Do not retry with pitch height alone.
+                    if _pitch(high) == _pitch(low):
+                        continue
                     _move_accent(high, low, accents, unit, base)
                 for a in together:
                     _check_dot(a, together, dots, image, top, unit, base)

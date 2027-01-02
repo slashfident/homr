@@ -83,6 +83,13 @@ class TestPrintedArticulations(unittest.TestCase):
         self.assertEqual(_marks(self.row[1]), ["staccato"])
         self.assertEqual(_marks(self.row[2]), ["staccato"])
 
+    def test_do_not_retry_an_ambiguous_dot_on_a_shared_head(self) -> None:
+        self.low.note.findall("pitch/octave")[0].text = "5"
+        cv2.circle(self.image, (55, 152), 3, 0, -1)
+        cv2.line(self.image, (55, 80), (55, 142), 0, 2)
+        self.check()
+        self.assertEqual(_marks(self.low), [])
+
     def test_duet_requires_the_dot_and_its_stem(self) -> None:
         _art(self.high, "staccato")
         ET.SubElement(self.low.note, "beam").text = "begin"
