@@ -31,6 +31,7 @@ from homr.label_digits import hide_label_index
 from homr.multilingual_tempo import place_multilingual_tempo
 from homr.note_evidence import check_note_evidence
 from homr.phrase_check import check_phrases
+from homr.printed_articulations import check_printed_articulations
 from homr.printed_rest import restore_printed_rests
 from homr.run_digits import align_digit_pairs
 from homr.section_marks import check_finger_fermatas, section_label
@@ -39,6 +40,7 @@ from homr.simple_logging import eprint
 from homr.small_digits import recover_small_digits
 from homr.small_hairpins import additional_hairpins
 from homr.staff_digits import recover_staff_digits
+from homr.stem_articulations import check_stem_articulations
 from homr.transfer_guides import check_transfer_guides
 from homr.transfer_wedges import extend_transfer_wedges
 from homr.transformer.vocabulary import DYNAMICS
@@ -46,6 +48,7 @@ from homr.trill_text import check_trills
 from homr.tuplet_digits import triplet_marks
 from homr.type_definitions import NDArray
 from homr.upper_fingerings import recover_upper_fingerings
+from homr.voice_articulations import check_voice_articulations
 from homr.voice_digits import place_voice_digits
 from homr.word_anchors import align_word_wedges
 
@@ -603,6 +606,12 @@ def translated_words(text: str, crop: NDArray, cyrillic: RapidOCR | None) -> str
     return original.strip()
 
 
+def _fingered_measures(row: list[Anchor]) -> list[Anchor]:
+    """Keep stem-end corrections local to measures with printed fingering rows."""
+    fingered = {a.measure for a in row if a.note.find("notations/technical/fingering") is not None}
+    return [a for a in row if a.measure in fingered and a.note in a.measure]
+
+
 def add_marks(
     xml: ET.Element, page: NDArray, reader: RapidOCR, cyrillic: RapidOCR | None = None
 ) -> None:
@@ -721,6 +730,12 @@ def add_marks(
         reconcile_dynamic_evidence(row, image, top, unit, result)
         place_expressions(row, image, top, unit, result, reader)
         check_note_evidence(row, image, top, unit, result)
+        # Without a fingering row, dots near beams may be punctuation or
+        # part of a dashed octave line. Leave those measures to the decoder.
+        if fingered := _fingered_measures(row):
+            check_voice_articulations(fingered, image, top, unit)
+            check_printed_articulations(_fingered_measures(heads), image, top, unit)
     recover_inner_fingerings(rows, page, readings)
     recover_upper_fingerings(finger_systems)
+    check_stem_articulations([_fingered_measures(row) for row in rows], page)
     eprint("Performance pass:", len(rows), "staff systems")

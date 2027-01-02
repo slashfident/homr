@@ -6,6 +6,7 @@ import numpy as np
 from rapidocr.utils.output import RapidOCROutput
 
 from homr.performance import (
+    _fingered_measures,
     add_marks,
     add_pedals,
     add_wedge,
@@ -25,6 +26,14 @@ class TestPerformance(unittest.TestCase):
             ET.SubElement(note, "staff").text = str(staff)
             note.append(ET.Comment(f" imgpos: {x}, {y} "))
         self.row = systems(self.part)[0]
+
+    def test_stem_corrections_exclude_unfingered_measures(self) -> None:
+        second = ET.SubElement(self.part, "measure")
+        ET.SubElement(second, "note").append(ET.Comment(" imgpos: 120, 100 "))
+        row = systems(self.part)[0]
+        self.assertEqual(_fingered_measures(row), [])
+        attach(self.row, "2", 35, 180, 10, 10)
+        self.assertEqual(_fingered_measures(row), self.row)
 
     def test_every_system_reenables_detection(self) -> None:
         score = ET.Element("score-partwise")
